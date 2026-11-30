@@ -617,6 +617,52 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
 #screen-lobby #lobbyTournaments{margin-top:0;position:relative;z-index:1}
 #screen-lobby #rCross{font-size:12.5px;padding-right:38px;text-overflow:ellipsis}
 </style>
+<style id="lobby-3col">
+/* Lobby Online · pestaña SALAS en 3 columnas (42% / 28% / 30%) */
+#screen-lobby #lobbyCol2{display:flex;flex-direction:column;gap:46px;min-width:0}
+#screen-lobby #lobbyCol2>.panel{flex:none}
+#screen-lobby #lobby-chat-slot{grid-column:1/-1;min-height:240px;min-width:0}
+#screen-lobby #lobby-chat-slot>:not(h2){min-height:0}
+#screen-lobby #lobby-chat-slot .lcs-ph{flex:1 1 0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;border:2px dashed rgba(56,189,248,.45);border-radius:14px;background:rgba(4,18,48,.45)}
+#screen-lobby #lobby-chat-slot:has(>:not(h2):not(.lcs-ph)) .lcs-ph{display:none}
+#screen-lobby #lobbySalas .lfilters{align-items:stretch;gap:6px}
+#screen-lobby #lobbySalas .lfil{padding:5px 6px;font-size:.78rem;white-space:nowrap;min-width:0}
+#screen-lobby #lobbySalas .lfil small{display:none}
+#screen-lobby #lobbySalas .lquick{flex:none;padding:5px 12px;font-size:.78rem;white-space:nowrap;border:2.5px solid #0a1f3d;border-radius:12px;background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 100%);color:#2a1700;font-weight:900;box-shadow:0 3px 0 rgba(0,0,0,.4)}
+#screen-lobby #lobbySalas .lquick:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.4)}
+#screen-lobby #lobbySalas #roomList{display:flex;flex-direction:column;gap:5px!important;overflow-y:scroll;padding-right:8px;scrollbar-width:auto;scrollbar-color:#38bdf8 #161a1f}
+#screen-lobby #lobbySalas #roomList::-webkit-scrollbar{width:12px}
+#screen-lobby #lobbySalas #roomList::-webkit-scrollbar-track{background:#161a1f;border:2px solid #0a1f3d;border-radius:999px}
+#screen-lobby #lobbySalas #roomList::-webkit-scrollbar-thumb{background:#38bdf8;border:2px solid #0a1f3d;border-radius:999px;min-height:36px}
+#screen-lobby #lobbySalas .room{padding:6px 10px;border-radius:12px;gap:8px}
+#screen-lobby #lobbySalas .room b{font-size:.92rem}
+#screen-lobby #lobbySalas .room .label{font-size:.78rem}
+#screen-lobby #lobbySalas .room .count{font-size:1.05rem}
+#screen-lobby #lobbySalas .room button{padding:3px 12px;font-size:.82rem;border-radius:10px;box-shadow:0 2px 0 #052e16}
+#screen-lobby #lobbyCol2 .panel{padding:16px 14px 12px;gap:6px}
+#screen-lobby #lobbyCol2 input:not([type=radio]),#screen-lobby #lobbyCol2 select{height:32px;box-sizing:border-box;padding:0 10px;font-size:.88rem;border-radius:10px;width:100%;min-width:0}
+#screen-lobby #lobbyCol2 select{padding-right:34px}
+#screen-lobby #lobbyCol2 #rCross{font-size:.8rem;padding-right:34px}
+#screen-lobby #lobbyCol2 .crow{display:grid;grid-template-columns:1fr 84px;gap:8px;align-items:center}
+#screen-lobby #lobbyCol2 .radios{gap:12px;flex-wrap:nowrap}
+#screen-lobby #lobbyCol2 .radios label{font-size:.88rem;gap:6px;white-space:nowrap}
+#screen-lobby #lobbyCol2 .radios input[type=radio]{width:18px;height:18px;padding:0}
+#screen-lobby #lobbyCol2 #create{padding:5px 14px;font-size:1rem;height:36px}
+#screen-lobby #lobbyCol2 #codeGo{height:32px;padding:0 16px;font-size:.9rem}
+#screen-lobby #lobbyCol2 .err{font-size:.8rem;min-height:0}
+@media(min-width:901px){
+ #screen-lobby .ltabs,#screen-lobby #lobbyTournaments{width:96vw;max-width:1560px}
+ #screen-lobby #lobbySalas{width:96vw;max-width:1560px;box-sizing:border-box;grid-template-columns:42fr 28fr 30fr;grid-template-rows:minmax(0,1fr);column-gap:16px;row-gap:0;flex:1 1 0;min-height:540px;padding-bottom:6px!important}
+ #screen-lobby #lobbySalas>.panel,#screen-lobby #lobbySalas>#lobbyCol2{grid-row:1;min-width:0}
+ #screen-lobby #lobbySalas>.panel:first-child{grid-column:1}
+ #screen-lobby #lobbySalas>#lobbyCol2{grid-column:2;align-self:start}
+ #screen-lobby #lobby-chat-slot{grid-column:3;grid-row:1;min-height:0}
+ #screen-lobby #lobbySalas>.panel:first-child #roomList{flex:1 1 0;min-height:0;height:auto;max-height:none}
+}
+@media(min-width:901px) and (max-height:520px){#screen-lobby #lobbySalas{min-height:0}#screen-lobby #lobbySalas #roomList{min-height:180px}}
+@media(max-width:900px){#screen-lobby #lobbySalas #roomList{height:auto;min-height:120px;max-height:min(34dvh,240px)}}
+</style>
+
 </head><body>
 
 <div id="screen-home" class="screen active">
@@ -667,21 +713,23 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
   <h1 class="sr-only">Fut-ball Online</h1><div id="who" class="label"></div><button id="pwaLobby" type="button" class="pwaBtn">📲 Crear Acceso Directo</button><button id="helpLobby" type="button">❓ ¿Cómo jugar?</button>
   <div class="ltabs"><button type="button" class="ltab on" id="tabSalas" data-tab="salas">🏟️ SALAS</button><button type="button" class="ltab" id="tabTorneos" data-tab="torneos">🏆 TORNEOS</button></div>
   <div class="grid" id="lobbySalas">
-    <section class="panel"><h2><span>Salas activas</span><button id="refreshRooms" type="button" class="ghost">🔄 Actualizar</button></h2><div class="lfilters"><button type="button" class="lfil on" data-f="all">💻+📱 TODOS<small>PC + Celular</small></button><button type="button" class="lfil" data-f="pc">💻 PC<small>Solo PC</small></button><button type="button" class="lfil" data-f="mobile">📱 CELULAR<small>Solo Celular</small></button></div><div id="roomList" style="display:flex;flex-direction:column;gap:9px"></div></section>
-    <section class="panel"><h2>Crear nueva sala</h2>
+    <section class="panel"><h2><span>Salas activas</span><button id="refreshRooms" type="button" class="ghost">🔄 Actualizar</button></h2><div class="lfilters"><button type="button" class="lfil on" data-f="all">💻+📱 TODOS<small>PC + Celular</small></button><button type="button" class="lfil" data-f="pc">💻 PC<small>Solo PC</small></button><button type="button" class="lfil" data-f="mobile">📱 CELULAR<small>Solo Celular</small></button><button type="button" id="quickPlay" class="lquick">⚡ JUEGO RÁPIDO</button></div><div id="roomList" style="display:flex;flex-direction:column;gap:9px"></div></section>
+    <div id="lobbyCol2">
+    <section class="panel" id="createPanel"><h2>Crear nueva sala</h2>
       <input id="rName" maxlength="24" placeholder="Nombre de la sala" autocomplete="off">
-      <div class="radios"><label><input type="radio" name="vis" value="pub" checked> Pública</label><label><input type="radio" name="vis" value="priv"> Privada 🔒</label></div>
+      <div class="crow"><div class="radios"><label><input type="radio" name="vis" value="pub" checked> Pública</label><label><input type="radio" name="vis" value="priv"> Privada 🔒</label></div><select id="rMax" title="Jugadores"><option>6</option><option selected>12</option><option>20</option><option>22</option></select></div>
       <input id="rPass" type="password" class="hidden" placeholder="Contraseña de la sala" autocomplete="new-password">
       <select id="rMode" title="Modo de juego"><option value="clasico">Modo Clásico</option><option value="realista">🏟️ Modo Realista (11v11)</option><option value="super">⚡ Modo Superpoderes</option></select>
-      <select id="rMax"><option>6</option><option selected>12</option><option>20</option><option>22</option></select>
       <select id="rDiff" title="Dificultad de los bots"><option value="easy">🤖 Dificultad Bots: Fácil</option><option value="normal" selected>🤖 Dificultad Bots: Normal</option><option value="hard">🤖 Dificultad Bots: Difícil</option></select>
       <select id="rCross" title="Juego Cruzado (Crossplay)"><option value="on" selected>🌐 Crossplay: ACTIVADO</option><option value="off">🌐 Crossplay: DESACTIVADO</option></select>
       <button id="create">Crear sala</button><div id="lobbyErr" class="err"></div>
     </section>
-    <section class="panel" style="grid-column:1/-1"><h2>🌐 Unirse a una sala online</h2>
+    <section class="panel" id="joinPanel"><h2>🌐 Unirse a una sala online</h2>
       <div style="display:flex;gap:10px"><input id="codeIn" placeholder="Código de sala (futball-1234) o link de invitación" autocomplete="off"><button id="codeGo" style="white-space:nowrap">Unirse</button></div>
       <div id="codeErr" class="err"></div>
     </section>
+    </div>
+    <section class="panel" id="lobby-chat-slot"><h2>💬 Chat Global</h2><div class="lcs-ph label">💬 El Chat Global se mostrará en este espacio.</div></section>
   </div>
   <div id="lobbyTournaments" class="hidden"><div id="online-tournaments-root"><div class="label tph">🏆 Torneos online · próximamente</div></div></div>
 </div>
@@ -2259,6 +2307,9 @@ $('codeGo').onclick=()=>joinCode($('codeIn').value);
   try{document.dispatchEvent(new CustomEvent('online-lobby-tab',{detail:{tab:t,root:$('online-tournaments-root')}}))}catch(e){}if(t==='salas')renderRooms()}
  tabs.forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
  fils.forEach(b=>b.onclick=()=>{roomFilter=b.dataset.f;fils.forEach(x=>x.classList.toggle('on',x===b));renderRooms()})})();
+$('quickPlay').onclick=()=>{const r=allRooms().filter(x=>!x.priv&&x.n<x.max&&(x.mine||roomCross(x)||roomHostPlat(x)===myPlat())).sort((a,b)=>b.n-a.n)[0];
+ if(!r)return $('lobbyErr').textContent='No hay salas públicas disponibles ahora. ¡Creá una!';
+ $('lobbyErr').textContent='';if(r.code&&!r.mine)return joinCode(r.code);enter(r,!!r.test||r.owner===user.nick)};
 
 $('codeIn').addEventListener('keydown',e=>e.key==='Enter'&&$('codeGo').click());
 function enterClient(m){if(window._isFinalMatch===true)finalKick();audioMatchStart();NET.role='client';NET.myId=m.id;NET.pm=new Map();NET.code=NET.target;const c=m.cfg;isAdmin=false;menuOpen=false;STAD=stadClean(c.st);STAD_CF.length=0;cur={name:c.name,test:true,client:true};
