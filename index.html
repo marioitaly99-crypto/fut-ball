@@ -592,6 +592,30 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
 #menu .card #cmMenuSub{background:linear-gradient(180deg,#303843 0%,#262c34 100%)}
 #menu .card #mResume:hover,#menu .card #mLeave:hover,#menu .card #cmMenuSub:hover{filter:brightness(1.1)}
 #menu .card #mResume:active,#menu .card #mLeave:active,#menu .card #cmMenuSub:active{transform:translateY(3px);box-shadow:0 1px 0 #0a1f3d,inset 0 2px 0 rgba(255,255,255,.2)}
+
+/* ===== Lobby Online: pestañas, filtros por dispositivo, crossplay ===== */
+#screen-lobby .ltabs{display:flex;gap:10px;width:94vw;max-width:1120px;flex:none;justify-content:flex-start}
+#screen-lobby .ltab,#screen-lobby .lfil{cursor:pointer;font-weight:900;letter-spacing:.02em;border:2.5px solid #0a1f3d;border-radius:14px;box-shadow:0 3px 0 rgba(0,0,0,.4);transition:filter .15s,transform .05s}
+#screen-lobby .ltab{flex:1 1 0;padding:10px 14px;font-size:1.1rem;font-style:italic;background:#1e2329;color:#cfe8ff}
+#screen-lobby .ltab.on{background:linear-gradient(180deg,#5fd35a 0%,#38a83a 100%);color:#052e16}
+#screen-lobby .lfil{flex:1 1 0;padding:6px 8px;font-size:.9rem;line-height:1.15;background:#1e2329;color:#cfe8ff;border-radius:12px}
+#screen-lobby .lfil small{display:block;font-size:.68rem;font-weight:700;opacity:.85}
+#screen-lobby .lfil.on{background:linear-gradient(180deg,#38bdf8 0%,#1f8be3 100%);color:#04122f}
+#screen-lobby .ltab:hover,#screen-lobby .lfil:hover{filter:brightness(1.15)}
+#screen-lobby .ltab:active,#screen-lobby .lfil:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.4)}
+#screen-lobby .lfilters{display:flex;gap:8px;flex:none}
+#screen-lobby .pbadge{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;border:2px solid #0a1f3d;font-size:.72rem;font-weight:900;color:#fff;background:#475569;vertical-align:middle}
+#screen-lobby .pbadge.pc{background:#1f8be3}#screen-lobby .pbadge.mobile{background:#e08a1e}#screen-lobby .pbadge.cross{background:#62c74f;color:#052e16}
+#screen-lobby #lobbyTournaments{width:94vw;max-width:1120px;flex:1 1 0;min-height:0;overflow-y:auto;padding:8px 4px}
+#screen-lobby #online-tournaments-root{min-height:120px}
+#screen-lobby .tph{text-align:center;padding:22px 12px}
+
+/* ajustes lobby: pestañas sin solapamiento, selector crossplay */
+#screen-lobby .ltabs{margin:0 auto 16px;min-height:44px;position:relative;z-index:10;justify-content:center;align-items:stretch}
+#screen-lobby .ltab{min-height:44px;white-space:nowrap}
+#screen-lobby #lobbySalas{margin-top:0!important;padding-top:48px!important;position:relative;z-index:1;top:auto}
+#screen-lobby #lobbyTournaments{margin-top:0;position:relative;z-index:1}
+#screen-lobby #rCross{font-size:12.5px;padding-right:38px;text-overflow:ellipsis}
 </style>
 </head><body>
 
@@ -641,8 +665,9 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
 <div id="screen-lobby" class="screen">
   <button id="backLobby" type="button">← Menú</button>
   <h1 class="sr-only">Fut-ball Online</h1><div id="who" class="label"></div><button id="pwaLobby" type="button" class="pwaBtn">📲 Crear Acceso Directo</button><button id="helpLobby" type="button">❓ ¿Cómo jugar?</button>
-  <div class="grid">
-    <section class="panel"><h2><span>Salas activas</span><button id="refreshRooms" type="button" class="ghost">🔄 Actualizar</button></h2><div id="roomList" style="display:flex;flex-direction:column;gap:9px"></div></section>
+  <div class="ltabs"><button type="button" class="ltab on" id="tabSalas" data-tab="salas">🏟️ SALAS</button><button type="button" class="ltab" id="tabTorneos" data-tab="torneos">🏆 TORNEOS</button></div>
+  <div class="grid" id="lobbySalas">
+    <section class="panel"><h2><span>Salas activas</span><button id="refreshRooms" type="button" class="ghost">🔄 Actualizar</button></h2><div class="lfilters"><button type="button" class="lfil on" data-f="all">💻+📱 TODOS<small>PC + Celular</small></button><button type="button" class="lfil" data-f="pc">💻 PC<small>Solo PC</small></button><button type="button" class="lfil" data-f="mobile">📱 CELULAR<small>Solo Celular</small></button></div><div id="roomList" style="display:flex;flex-direction:column;gap:9px"></div></section>
     <section class="panel"><h2>Crear nueva sala</h2>
       <input id="rName" maxlength="24" placeholder="Nombre de la sala" autocomplete="off">
       <div class="radios"><label><input type="radio" name="vis" value="pub" checked> Pública</label><label><input type="radio" name="vis" value="priv"> Privada 🔒</label></div>
@@ -650,6 +675,7 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
       <select id="rMode" title="Modo de juego"><option value="clasico">Modo Clásico</option><option value="realista">🏟️ Modo Realista (11v11)</option><option value="super">⚡ Modo Superpoderes</option></select>
       <select id="rMax"><option>6</option><option selected>12</option><option>20</option><option>22</option></select>
       <select id="rDiff" title="Dificultad de los bots"><option value="easy">🤖 Dificultad Bots: Fácil</option><option value="normal" selected>🤖 Dificultad Bots: Normal</option><option value="hard">🤖 Dificultad Bots: Difícil</option></select>
+      <select id="rCross" title="Juego Cruzado (Crossplay)"><option value="on" selected>🌐 Crossplay: ACTIVADO</option><option value="off">🌐 Crossplay: DESACTIVADO</option></select>
       <button id="create">Crear sala</button><div id="lobbyErr" class="err"></div>
     </section>
     <section class="panel" style="grid-column:1/-1"><h2>🌐 Unirse a una sala online</h2>
@@ -657,6 +683,7 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
       <div id="codeErr" class="err"></div>
     </section>
   </div>
+  <div id="lobbyTournaments" class="hidden"><div id="online-tournaments-root"><div class="label tph">🏆 Torneos online · próximamente</div></div></div>
 </div>
 
 <div id="helpModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="helpT"><div class="card">
@@ -912,13 +939,21 @@ $('enter').onclick=()=>{audio();const nick=$('nick').value.trim();
 ['nick','num'].forEach(i=>$(i).addEventListener('keydown',e=>e.key==='Enter'&&$('enter').click()));
 /* Modo de cada sala: 'classic' | 'realistic' | 'super' (acepta también los valores internos clasico/realista) */
 const modeKey=r=>{const m=r&&r.mode;return m==='super'?'super':(m==='realistic'||m==='realista'||(!m&&r&&r.size==='realista'))?'realistic':'classic'};
+const isMobile=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||window.innerWidth<768;
+const myPlat=()=>isMobile()?'mobile':'pc';
+let roomFilter='all';
+const roomCross=r=>r.crossplay!==false,roomHostPlat=r=>r.hostPlatform==='mobile'?'mobile':'pc';
+const roomShown=(r,f)=>f==='all'||roomCross(r)||roomHostPlat(r)===f;
+const platBadge=r=>roomCross(r)?'<span class="pbadge cross">🌐 Crossplay</span>':roomHostPlat(r)==='mobile'?'<span class="pbadge mobile">📱 Celular</span>':'<span class="pbadge pc">💻 PC</span>';
+const platBlockMsg=r=>`🚫 Esta sala tiene el Juego Cruzado desactivado: solo admite jugadores de ${roomHostPlat(r)==='mobile'?'📱 Celular':'💻 PC'} y estás entrando desde ${myPlat()==='mobile'?'📱 Celular':'💻 PC'}.`;
 const MODE_LBL={classic:'⚽ Clásico',realistic:'🟥 Realista',super:'⚡ Superpoderes'};
 const modeBadge=r=>{const k=modeKey(r);return `<span class="mbadge mb-${k}">${MODE_LBL[k]}</span>`};
-function renderRooms(){const el=$('roomList'),all=allRooms();el.innerHTML=all.length?'':'<div class="label" style="text-align:center;padding:14px">No hay salas activas.</div>';
+function renderRooms(){const el=$('roomList'),all0=allRooms(),all=all0.filter(r=>roomShown(r,roomFilter));el.innerHTML=all.length?'':'<div class="label" style="text-align:center;padding:14px">'+(all0.length?'No hay salas para este filtro.':'No hay salas activas.')+'</div>';
  all.forEach(r=>{const d=document.createElement('div');d.className='room';
-  d.innerHTML=`<div class="i"><b>${r.flag||'🌐'} ${esc(r.name)} • ${r.ping|0} ms</b><span class="label">Por ${esc(r.owner)} · ${r.priv?'🔒 Privada':'🌐 Pública'}${modeBadge(r)}</span></div><div class="count ${r.n>=r.max?'full':''}">${r.n}/${r.max}</div><button>Unirse</button>${r.code?'<button class="small ghost" data-c="1" title="Copiar link">📋</button>':''}`;
+  d.innerHTML=`<div class="i"><b>${r.flag||'🌐'} ${esc(r.name)} • ${r.ping|0} ms</b><span class="label">Por ${esc(r.owner)} · ${r.priv?'🔒 Privada':'🌐 Pública'}${modeBadge(r)}${platBadge(r)}</span></div><div class="count ${r.n>=r.max?'full':''}">${r.n}/${r.max}</div><button>Unirse</button>${r.code?'<button class="small ghost" data-c="1" title="Copiar link">📋</button>':''}`;
   const cb=d.querySelector('[data-c]');if(cb)cb.onclick=async()=>{const ok=await copyText(linkOf(r.code));$('lobbyErr').textContent=ok?'📋 Link copiado':'Contraseña: '+r.code};
   d.querySelector('button').onclick=()=>{if(r.n>=r.max)return $('lobbyErr').textContent='La sala está llena.';
+   if(!r.mine&&!roomCross(r)&&roomHostPlat(r)!==myPlat())return $('lobbyErr').textContent=platBlockMsg(r);
    if(r.code&&!r.mine)return joinCode(r.code); /* sala remota: joinCode ya maneja pública / privada (pide contraseña) */
    if(r.priv&&r.owner!==user.nick){pending=r;$('jName').textContent=r.name;$('jPass').value='';$('jErr').textContent='';$('modal').classList.remove('hidden');$('jPass').focus()}
    else enter(r,!!r.test||r.owner===user.nick)};el.appendChild(d)})}
@@ -929,7 +964,7 @@ const lobbyOn=()=>$('screen-lobby').classList.contains('active')&&!document.hidd
 async function pollRooms(){if(polling||!lobbyOn())return;polling=true;
  try{const res=await fetch('/api/salas',{cache:'no-store'});if(!res.ok)throw 0;const d=await res.json(),arr=Array.isArray(d)?d:(d&&(d.salas||d.rooms))||[],seen=new Set(),out=[];
   arr.forEach(x=>{if(!x||typeof x.peerId!=='string'||!/^[\w-]{1,64}$/.test(x.peerId)||seen.has(x.peerId))return;seen.add(x.peerId);
-   out.push({id:x.peerId,peerId:x.peerId,code:x.peerId,name:String(x.name||'Sala').slice(0,40),owner:String(x.owner||'?').slice(0,24),flag:safeFlag(x.flag),ping:+x.ping||0,n:+x.n||0,max:+x.max||12,priv:!!x.priv,size:'mediana',mode:['classic','realistic','super'].includes(x.mode)?x.mode:'classic',remote:true})});
+   out.push({id:x.peerId,peerId:x.peerId,code:x.peerId,name:String(x.name||'Sala').slice(0,40),owner:String(x.owner||'?').slice(0,24),flag:safeFlag(x.flag),ping:+x.ping||0,n:+x.n||0,max:+x.max||12,priv:!!x.priv,size:'mediana',mode:['classic','realistic','super'].includes(x.mode)?x.mode:'classic',hostPlatform:x.hostPlatform==='mobile'?'mobile':'pc',crossplay:x.crossplay!==false,remote:true})});
   remoteRooms=out}catch(e){}
  polling=false;if(lobbyOn())renderRooms()}
 /* Consulta periódica (6 s) SOLO con el lobby visible y la pestaña activa; en Login y Cancha el temporizador está detenido */
@@ -940,10 +975,10 @@ document.querySelectorAll('input[name=vis]').forEach(r=>r.onchange=()=>$('rPass'
 $('create').onclick=()=>{const priv=document.querySelector('input[name=vis]:checked').value==='priv',pass=$('rPass').value;
  if(priv&&!pass)return $('lobbyErr').textContent='Las salas privadas necesitan contraseña.';
  setBotDiff($('rDiff').value);
- const md=$('rMode').value,r={id:Date.now(),name:$('rName').value.trim()||`Sala de ${user.nick}`,max:+$('rMax').value,priv,pass,n:1,owner:user.nick,size:md==='realista'?'realista':'mediana',mode:md};
+ const md=$('rMode').value,r={id:Date.now(),name:$('rName').value.trim()||`Sala de ${user.nick}`,max:+$('rMax').value,priv,pass,n:1,owner:user.nick,size:md==='realista'?'realista':'mediana',mode:md,hostPlatform:myPlat(),crossplay:$('rCross').value!=='off'};
  r.online=true;r.mine=true;r.flag=FLAG;r.ping=0;rooms.push(r);$('lobbyErr').textContent='';enter(r,true);startHost(r)};
 $('jNo').onclick=()=>{$('modal').classList.add('hidden');if(pending&&pending.net)netLeave()};
-$('jOk').onclick=()=>{if(pending&&pending.net){csend({t:'join',nick:user.nick,num:user.num,pass:$('jPass').value,flag:FLAG,pt:PLAT});return}if($('jPass').value===pending.pass){$('modal').classList.add('hidden');enter(pending,false)}else $('jErr').textContent='Contraseña incorrecta.'};
+$('jOk').onclick=()=>{if(pending&&pending.net){csend({t:'join',nick:user.nick,num:user.num,pass:$('jPass').value,flag:FLAG,pt:PLAT,hp:myPlat()});return}if($('jPass').value===pending.pass){$('modal').classList.add('hidden');enter(pending,false)}else $('jErr').textContent='Contraseña incorrecta.'};
 $('jPass').addEventListener('keydown',e=>e.key==='Enter'&&$('jOk').click());
 
 /* Partida local (misma física que el servidor) */
@@ -2167,7 +2202,7 @@ function startHost(r){if(typeof Peer==='undefined'){showEv('Online no disponible
  const attempt=n=>{const id='futball-'+(1000+Math.floor(Math.random()*9000)),pr=new Peer(id);let done=false;
   const tm=setTimeout(()=>{if(!done){done=true;try{pr.destroy()}catch(e){}showEv('Sin conexión al servidor online: sala solo local',2800)}},8000);clearTimeout(NET.ht);NET.ht=tm;
   pr.on('open',()=>{clearTimeout(tm);if(done||cur!==r){try{pr.destroy()}catch(e){}return}done=true;NET.peer=pr;NET.role='host';NET.code=id;clearInterval(NET.pingT);NET.pingT=setInterval(()=>bc({t:'ping',ts:Date.now()}),2000);r.code=id;updateInvite();showEv('🌐 Sala online: '+id,2800);
-   const pub=()=>{if(NET.role!=='host'||NET.code!==id){clearInterval(NET.roomT);return}fetch('/api/salas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peerId:id,name:r.name,owner:r.owner,flag:r.flag||FLAG,ping:0,n:hum(),max:r.max,priv:r.priv,code:id,mode:G.super?'super':RL()?'realistic':'classic'})}).catch(()=>{})};
+   const pub=()=>{if(NET.role!=='host'||NET.code!==id){clearInterval(NET.roomT);return}fetch('/api/salas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({peerId:id,name:r.name,owner:r.owner,flag:r.flag||FLAG,ping:0,n:hum(),max:r.max,priv:r.priv,code:id,mode:G.super?'super':RL()?'realistic':'classic',hostPlatform:r.hostPlatform==='mobile'?'mobile':'pc',crossplay:r.crossplay!==false})}).catch(()=>{})};
    pub();clearInterval(NET.roomT);NET.roomT=setInterval(pub,15000)});
   pr.on('error',e=>{if(done)return;clearTimeout(tm);done=true;if(e.type==='unavailable-id'&&n<5)attempt(n+1);else showEv('No se pudo abrir la sala online: sala solo local',2800)});
   pr.on('connection',c=>{if(c.label==='fast'){NET.fast.set(c.peer,c);c.on('data',m=>{try{if(m&&m.t==='k'){const mc=NET.conns.find(x=>x.peer===c.peer);if(mc)hostData(mc,m)}}catch(e){}});c.on('close',()=>{if(NET.fast.get(c.peer)===c)NET.fast.delete(c.peer)});c.on('error',()=>{});return}
@@ -2175,6 +2210,7 @@ function startHost(r){if(typeof Peer==='undefined'){showEv('Online no disponible
  attempt(0)}
 function hostData(c,m){if(!m||typeof m!=='object'||NET.role!=='host')return;
  if(m.t==='join'){if(c.pl)return;const r=cur,nick=String(m.nick||'').slice(0,16).trim()||'Jugador',num=Array.from(String(m.num||'')).slice(0,2).join('')||'10';
+  if(r.crossplay===false){const jp=m.hp==='mobile'||m.hp==='pc'?m.hp:(m.pt==='m'?'mobile':'pc'),hp=r.hostPlatform==='mobile'?'mobile':'pc';if(jp!==hp){safeSend(c,{t:'err',m:`🚫 Juego Cruzado desactivado: esta sala solo admite jugadores de ${hp==='mobile'?'📱 Celular':'💻 PC'}.`});return}}
   if(r.priv&&m.pass!==r.pass){safeSend(c,m.pass?{t:'err',m:'Contraseña incorrecta.'}:{t:'need'});return}
   if(hum()>=r.max){safeSend(c,{t:'err',m:'La sala está llena.'});return}
   const rc=G.players.filter(p=>p.team==='red').length,bl=G.players.filter(p=>p.team==='blue').length,tm=rc<=bl?'red':'blue',p=mk(nick,num,tm,false,c.peer);
@@ -2210,13 +2246,20 @@ function joinCode(raw){const code=norm(raw),err=m=>{$('codeErr').textContent=m};
  pr.on('open',()=>{const c=pr.connect(code,{reliable:true,serialization:'json'});NET.conn=c; /* canal principal fiable: join, chat, votos, cfg */
   const fc=pr.connect(code,{label:'fast',reliable:false,serialization:'json'});NET.fconn=fc; /* canal rápido (tipo UDP): inputs y estados */
   fc.on('data',m=>{try{if(NET.fconn===fc&&m&&m.t==='s')cliData(m)}catch(e){console.warn('fast',e)}});fc.on('close',()=>{if(NET.fconn===fc)NET.fconn=null});fc.on('error',()=>{});
-  c.on('open',()=>safeSend(c,{t:'join',nick:user.nick,num:user.num,pass:'',flag:FLAG,pt:PLAT}));
+  c.on('open',()=>safeSend(c,{t:'join',nick:user.nick,num:user.num,pass:'',flag:FLAG,pt:PLAT,hp:myPlat()}));
   c.on('data',m=>{try{if(NET.conn!==c||!m||typeof m!=='object')return;if(m.t==='welcome'){ok=true;clearTimeout(tm);enterClient(m)}
    else if(m.t==='need'){clearTimeout(tm);pending={net:1};$('jName').textContent='Sala '+code;$('jPass').value='';$('jErr').textContent='';$('modal').classList.remove('hidden');$('jPass').focus()}
    else if(m.t==='err'){clearTimeout(tm);if($('modal').classList.contains('hidden'))fail(m.m);else $('jErr').textContent=m.m}
    else cliData(m)}catch(e){console.warn('cliData',e)}});
   c.on('close',()=>{if(NET.peer===pr)fail('El Host cerró la sala.')});c.on('error',()=>{})})}
 $('codeGo').onclick=()=>joinCode($('codeIn').value);
+/* Lobby Online: pestañas SALAS/TORNEOS y filtros por dispositivo */
+(function(){const tabs=document.querySelectorAll('#screen-lobby .ltab'),fils=document.querySelectorAll('#screen-lobby .lfil');
+ function setTab(t){tabs.forEach(b=>b.classList.toggle('on',b.dataset.tab===t));$('lobbySalas').classList.toggle('hidden',t!=='salas');$('lobbyTournaments').classList.toggle('hidden',t!=='torneos');
+  try{document.dispatchEvent(new CustomEvent('online-lobby-tab',{detail:{tab:t,root:$('online-tournaments-root')}}))}catch(e){}if(t==='salas')renderRooms()}
+ tabs.forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+ fils.forEach(b=>b.onclick=()=>{roomFilter=b.dataset.f;fils.forEach(x=>x.classList.toggle('on',x===b));renderRooms()})})();
+
 $('codeIn').addEventListener('keydown',e=>e.key==='Enter'&&$('codeGo').click());
 function enterClient(m){if(window._isFinalMatch===true)finalKick();audioMatchStart();NET.role='client';NET.myId=m.id;NET.pm=new Map();NET.code=NET.target;const c=m.cfg;isAdmin=false;menuOpen=false;STAD=stadClean(c.st);STAD_CF.length=0;cur={name:c.name,test:true,client:true};
  me={id:m.id,name:user.nick,num:user.num,team:'red',x:0,y:0,vx:0,vy:0,r:PRAD,flash:0,vc:0,plat:PLAT};NET.lq=0;NET.kq=0;NET.hist=[];
