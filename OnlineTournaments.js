@@ -1,6 +1,10 @@
 /* FUT-BALL · OnlineTournaments.js
    - ⚡ JUEGO RÁPIDO (sección SALAS)
-   - 🏆 TORNEOS (#online-tournaments-root): Automáticos + Personalizados (👑 ADMINISTRADOR)
+   - 🏆 TORNEOS (#online-tournaments-root): 2 columnas · ⚡ Automáticos (Clásico / Realista, equipos adaptativos) + 👑 Personalizado (ADMINISTRADOR)
+   - Pestañas SALAS / TORNEOS: solo la activa en verde, la inactiva en gris oscuro
+   - 💬 Chat Global colapsable (barra inferior en SALAS y TORNEOS) con invitaciones/botones para unirse a los Torneos Automáticos
+   - Evento 'tournament-match-start': detail { matchId, knockout, a, b, duration, goalLimit, rule, teamSize, gameMode, tiebreak }
+     (rule: 'goals3' → duration 0 + goalLimit 3 · 'min5' / 'realista' → duration 5, sin límite de goles)
    Archivo independiente: <script src="OnlineTournaments.js"></script> (al final del body). */
 (function () {
 'use strict';
@@ -101,6 +105,35 @@ const CSS = `
 #online-tournaments-root .ot-gm{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 6px;border-radius:8px;background:#161a1f;font-size:.8rem;font-weight:700;flex-wrap:wrap}
 #online-tournaments-root .ot-champ{text-align:center;padding:18px;border-radius:18px;border:3px solid #0a1f3d;background:linear-gradient(180deg,#ffe27a 0%,#ffb020 100%);color:#3a2300;font-weight:900;font-size:1.2rem;box-shadow:0 5px 0 #7a4a00}
 #online-tournaments-root .ot-champ b{display:block;font-size:1.8rem;font-style:italic}
+#online-tournaments-root .ot-ch{font-weight:900;font-style:italic;font-size:1.15rem;text-transform:uppercase;letter-spacing:.03em;color:#ffe27a;padding-bottom:6px;border-bottom:2.5px solid #ffb020}
+#online-tournaments-root .ot-cols{align-items:start}
+#online-tournaments-root .ot-room{background:#161a1f;border:2.5px solid #0a1f3d;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
+#online-tournaments-root .ot-div{text-align:center;color:#7c8794;font-size:.8rem;font-weight:800}
+body.ot-chat-on #screen-lobby{padding-bottom:58px}
+#ot-chat{position:fixed;left:0;right:0;bottom:0;z-index:9000;display:none;flex-direction:column;width:100%;max-width:720px;margin:0 auto;padding-bottom:env(safe-area-inset-bottom,0px);color:#fff;box-sizing:border-box}
+#ot-chat.show{display:flex}
+#ot-chat *{box-sizing:border-box}
+#ot-chat .oc-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;background:#1e2329;border:2.5px solid #0a1f3d;border-bottom:0;border-radius:14px 14px 0 0;cursor:pointer;font-weight:900;font-style:italic;box-shadow:0 -3px 0 rgba(0,0,0,.35);user-select:none}
+#ot-chat .oc-badge{display:inline-block;min-width:20px;padding:1px 7px;margin-left:8px;border-radius:999px;border:2px solid #0a1f3d;background:#ef4444;color:#fff;font-size:.75rem;font-style:normal;text-align:center}
+#ot-chat .oc-badge[hidden]{display:none}
+#ot-chat .oc-panel{display:none;flex-direction:column;gap:6px;height:min(50vh,340px);padding:8px;background:#262c34;border:2.5px solid #0a1f3d;border-top:0}
+#ot-chat.open .oc-panel{display:flex}
+#ot-chat .oc-inv{display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;background:#161a1f;border:2px dashed #ffb020}
+#ot-chat .oc-room{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:800;font-size:.82rem}
+#ot-chat .oc-msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:3px;padding:6px;border-radius:10px;background:#161a1f;font-size:.85rem;word-break:break-word}
+#ot-chat .oc-m{padding:2px 4px;border-radius:8px}
+#ot-chat .oc-m.me b{color:#38bdf8}
+#ot-chat .oc-m.inv{background:rgba(255,176,32,.14);border:1px solid #ffb020;padding:5px 7px}
+#ot-chat .oc-t{color:#7c8794;font-size:.7rem;margin-right:5px}
+#ot-chat .oc-empty{color:#7c8794;text-align:center;padding:10px;font-weight:700}
+#ot-chat .oc-quick{display:flex;gap:6px;flex-wrap:wrap}
+#ot-chat .oc-q{cursor:pointer;padding:4px 10px;font-size:.75rem;font-weight:800;color:#cfe8ff;background:#1e2329;border:2px solid #0a1f3d;border-radius:999px}
+#ot-chat .oc-row{display:flex;gap:6px}
+#ot-chat #oc-in{flex:1;min-width:0;padding:8px 10px;font-size:16px;border-radius:10px;background:#161a1f;color:#fff;border:2px solid #0a1f3d}
+#ot-chat .oc-btn{cursor:pointer;padding:6px 12px;font-size:.8rem;font-weight:900;color:#052e16;background:linear-gradient(180deg,#5fd35a 0%,#38a83a 100%);border:2px solid #0a1f3d;border-radius:10px;box-shadow:0 2px 0 #0a1f3d;white-space:nowrap}
+#ot-chat .oc-btn.gold{color:#3a2300;background:linear-gradient(180deg,#ffe27a 0%,#ffb020 100%)}
+#ot-chat .oc-hint{min-height:14px;font-size:.72rem;font-weight:700;color:#ffe27a}
+#ot-chat.cool .oc-btn[data-oc="send"],#ot-chat.cool .oc-q{opacity:.5}
 @media(max-width:700px){#online-tournaments-root .ot-grid2,#online-tournaments-root .ot-opts{grid-template-columns:1fr}}
 `;
 function injectCss() {
@@ -157,6 +190,7 @@ const BOTS = ['Rayo', 'Tano', 'Pelusa', 'Fideo', 'Toro', 'Cacho', 'Chiqui', 'Max
 const OPT = {
   format: { t: '🏆 Formato de Competición', o: [['direct', '⚔️ Eliminación Directa', 'Partido único · cruces directos'], ['groups', '📊 Grupos + Eliminatorias', 'Fase de grupos y luego llaves']] },
   tiebreak: { t: '⚖️ Resolución de Empates', o: [['extra_penalties', '⏱️ Tiempo Extra + Penales', 'Si empatan: alargue y luego penales'], ['penalties_only', '🎯 Penales Directo (sin tiempo extra)', 'Si empatan: penales de inmediato']] },
+  rule: { t: '⚽ Regla del Modo Clásico', o: [['goals3', '🥅 3 goles', 'Gana el primero en llegar a 3 goles'], ['min5', '⏲️ 5 minutos', '5 minutos sin límite de goles']] },
   duration: { t: '⏲️ Duración del Partido', o: [['3', '3 min', ''], ['5', '5 min', ''], ['7', '7 min', '']] }
 };
 const optLbl = (k, v) => { const o = OPT[k].o.find(x => x[0] === String(v)); return o ? o[1] : String(v); };
@@ -166,24 +200,32 @@ const net = { role: null, peer: null, conn: null, conns: [], myId: null, offline
 const meId = () => net.role === 'client' ? net.myId : 'host';
 const isAdmin = () => net.role !== 'client';
 
-function newT(mode) {
+function newT(mode, kind) {
   return {
-    mode, phase: 'lobby', size: 8, adminId: 'host', code: null, fillBots: true,
-    settings: { format: 'direct', tiebreak: 'extra_penalties', duration: '5', gameMode: 'clasico', crossplay: true, votes: true },
+    mode, kind: kind || null, teamSize: 1, teams: null, phase: 'lobby', size: mode === 'auto' ? 12 : 8, adminId: 'host', code: null, fillBots: true,
+    settings: { format: 'direct', tiebreak: 'extra_penalties', duration: '5', classicRule: 'goals3', gameMode: kind === 'realistic' ? 'realista' : 'clasico', crossplay: true, votes: true },
     players: [{ id: 'host', name: nick(), plat: plat(), bot: false }],
     vote: null, decided: [], groups: null, rounds: null, champion: null, seq: 0
   };
 }
 const humans = () => T.players.filter(p => !p.bot);
 const pl = id => T.players.find(p => p.id === id);
+const ent = id => (T.teams && T.teams.find(t => t.id === id)) || pl(id);
+function ruleOf(s) {
+  if (s.gameMode === 'realista') return { rule: 'realista', duration: 5, goalLimit: 0 };
+  return s.classicRule === 'goals3' ? { rule: 'goals3', duration: 0, goalLimit: 3 } : { rule: 'min5', duration: 5, goalLimit: 0 };
+}
+const autoTeamSize = () => Math.max(1, Math.min(3, Math.ceil(humans().length / 4)));
 function fillBots() {
+  let target = T.size;
+  if (T.mode === 'auto') { T.teamSize = autoTeamSize(); target = 4 * T.teamSize; T.size = target; }
   const used = new Set(T.players.map(p => p.name)), pool = shuffle(BOTS).filter(n => !used.has(n));
-  while (T.players.length < T.size) {
+  while (T.players.length < target) {
     const name = pool.length ? pool.pop() : 'Bot' + (T.seq + 1);
     T.players.push({ id: 'b' + (++T.seq), name, plat: 'pc', bot: true, str: +(0.8 + Math.random() * 0.5).toFixed(2) });
   }
 }
-function syncGlobals() { if (T && T.settings) window._tournamentTiebreaker = T.settings.tiebreak === 'penalties_only' ? 'penalties_only' : 'extra_penalties'; }
+function syncGlobals() { if (T && T.settings) T.settings.duration = String(ruleOf(T.settings).duration); if (T && T.settings) window._tournamentTiebreaker = T.settings.tiebreak === 'penalties_only' ? 'penalties_only' : 'extra_penalties'; }
 
 /* ---------- red (PeerJS) para torneos personalizados ---------- */
 function snapshot() {
@@ -193,7 +235,10 @@ function snapshot() {
 }
 function bcast(m) { net.conns.forEach(c => { try { if (c.open) c.send(m); } catch (e) {} }); }
 function broadcast() { if (net.role === 'host' && net.conns.length) bcast({ t: 'ts', s: snapshot() }); }
-function commit() { broadcast(); render(); }
+function commit() {
+  if (T && T.mode === 'auto' && T.phase === 'lobby' && isAdmin() && humans().length >= T.size) { startLobby(); return; }
+  broadcast(); render();
+}
 function netHostOpen() {
   if (typeof Peer === 'undefined') { net.offline = true; return; }
   let tries = 0;
@@ -244,7 +289,7 @@ function netJoin(raw) {
   net.role = 'client'; let ok = false; let pr;
   try { pr = new Peer(); } catch (e) { net.role = null; return toast('⚠️ No se pudo conectar al servidor online.'); }
   net.peer = pr; toast('Conectando al torneo…', 3000);
-  const fail = m => { if (net.peer !== pr) return; leave(true); V = 'customHub'; render(); toast(m); };
+  const fail = m => { if (net.peer !== pr) return; leave(true); V = 'hub'; render(); toast(m); };
   const tm = setTimeout(() => { if (!ok) fail('⚠️ No se encontró el torneo (revisá el código).'); }, 9000);
   pr.on('error', e => { clearTimeout(tm); fail(e && e.type === 'peer-unavailable' ? '⚠️ No se encontró el torneo (revisá el código).' : '⚠️ No se pudo conectar al servidor online.'); });
   pr.on('open', id => {
@@ -291,9 +336,10 @@ function closeStep() {
   Object.values(b).forEach(x => { counts[x] = (counts[x] || 0) + 1; });
   let best = 0; Object.values(counts).forEach(n => { if (n > best) best = n; });
   let win;
-  if (!best) win = OPT[k].o.some(o => o[0] === String(T.settings[k])) ? String(T.settings[k]) : OPT[k].o[0][0];
+  const sk = k === 'rule' ? 'classicRule' : k;
+  if (!best) win = OPT[k].o.some(o => o[0] === String(T.settings[sk])) ? String(T.settings[sk]) : OPT[k].o[0][0];
   else { const tops = Object.keys(counts).filter(x => counts[x] === best); win = tops[rnd(tops.length)]; }
-  T.settings[k] = win;
+  T.settings[sk] = win;
   T.decided.push(OPT[k].t + ': ' + optLbl(k, win) + (best ? ' (' + best + ' voto' + (best > 1 ? 's' : '') + ')' : ' (sin votos · por defecto)'));
   T.vote.step++;
   if (T.vote.step < T.vote.steps.length) T.vote.ends = Date.now() + VOTE_MS;
@@ -310,9 +356,18 @@ function buildRounds(pairs) {
   return rounds;
 }
 function startTournament() {
-  const s = T.settings; if (T.mode === 'custom') s.format = 'direct';
+  const s = T.settings; s.format = 'direct';
   fillBots();
-  const ids = shuffle(T.players.map(p => p.id)); T.groups = null; T.rounds = null;
+  T.teams = null; let ids;
+  if (T.mode === 'auto' && (T.teamSize || 1) > 1) {
+    const ts = T.teamSize, ps = shuffle(T.players.map(p => p.id)); T.teams = [];
+    for (let i = 0; i < 4; i++) {
+      const mem = ps.slice(i * ts, i * ts + ts), ms = mem.map(x => pl(x));
+      T.teams.push({ id: 't' + i, team: true, members: mem, name: ms.map(x => x.name).join(' + '), bot: ms.every(x => x.bot), plat: (ms.find(x => !x.bot) || ms[0]).plat, str: +(ms.reduce((a, x) => a + (x.bot ? (x.str || 1) : 1.05), 0) / ms.length).toFixed(2) });
+    }
+    ids = shuffle(T.teams.map(t => t.id));
+  } else ids = shuffle(T.players.map(p => p.id));
+  T.groups = null; T.rounds = null;
   if (s.format === 'groups') {
     T.groups = [];
     const pr = [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2]];
@@ -359,7 +414,7 @@ function advance() {
 }
 
 /* ---------- simulación / resultados ---------- */
-const strength = id => { const p = pl(id); return p ? (p.bot ? (p.str || 1) : 1.05) : 1; };
+const strength = id => { const p = ent(id); return p ? (p.team ? p.str : (p.bot ? (p.str || 1) : 1.05)) : 1; };
 function pois(l) { const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *= Math.random(); } while (p > L); return k - 1; }
 function simScore(m) { const a = strength(m.a), b = strength(m.b), av = (a + b) / 2; return [Math.min(9, pois(1.5 * a / av)), Math.min(9, pois(1.5 * b / av))]; }
 function simPens() {
@@ -388,21 +443,31 @@ function stageMatches() {
   if (T.rounds) for (const r of T.rounds) { const p = r.filter(m => !m.done && m.a && m.b); if (p.length) return p; }
   return [];
 }
-function simMatch(m) { const s = simScore(m); finish(m, s[0], s[1]); }
-const pinfo = id => { const p = pl(id) || {}; return { id, name: p.name, bot: !!p.bot, plat: p.plat }; };
-const resTxt = m => (pl(m.a) ? pl(m.a).name : '?') + ' ' + m.sa + '-' + m.sb + ' ' + (pl(m.b) ? pl(m.b).name : '?') + (m.pa != null ? ' (pen ' + m.pa + '-' + m.pb + ')' : '') + (m.et ? ' · TE' : '');
+function simMatch(m) {
+  const gl = ruleOf(T.settings).goalLimit;
+  if (gl) { const a = strength(m.a), b = strength(m.b); let sa = 0, sb = 0; while (sa < gl && sb < gl) { if (Math.random() < a / (a + b)) sa++; else sb++; } finish(m, sa, sb); }
+  else { const s = simScore(m); finish(m, s[0], s[1]); }
+}
+const pinfo = id => {
+  const p = ent(id) || {};
+  return { id, name: p.name, bot: !!p.bot, plat: p.plat, team: !!p.team, members: p.team ? p.members.map(x => { const q = pl(x) || {}; return { id: x, name: q.name, bot: !!q.bot, plat: q.plat }; }) : undefined };
+};
+const resTxt = m => (ent(m.a) ? ent(m.a).name : '?') + ' ' + m.sa + '-' + m.sb + ' ' + (ent(m.b) ? ent(m.b).name : '?') + (m.pa != null ? ' (pen ' + m.pa + '-' + m.pb + ')' : '') + (m.et ? ' · TE' : '');
 function playMatch(id) {
   const m = findMatch(id); if (!m || m.done || !m.a || !m.b || !isAdmin()) return;
-  const ev = new CustomEvent('tournament-match-start', { cancelable: true, detail: { matchId: m.id, knockout: m.ko, a: pinfo(m.a), b: pinfo(m.b), duration: +T.settings.duration, gameMode: T.settings.gameMode, tiebreak: T.settings.tiebreak } });
+  const ru = ruleOf(T.settings);
+  const ev = new CustomEvent('tournament-match-start', { cancelable: true, detail: { matchId: m.id, knockout: m.ko, a: pinfo(m.a), b: pinfo(m.b), duration: ru.duration, goalLimit: ru.goalLimit, rule: ru.rule, teamSize: T.teamSize || 1, gameMode: T.settings.gameMode, tiebreak: T.settings.tiebreak } });
   if (D.dispatchEvent(ev)) { simMatch(m); toast('🎮 ' + resTxt(m)); commit(); }
   else toast('🎮 Partido enviado a la cancha…');
 }
 
 /* ---------- vistas ---------- */
-const pHuman = id => { const p = pl(id); return !!p && !p.bot; };
+const pHuman = id => { const p = ent(id); return !!p && !p.bot; };
+const isMine = id => { const p = ent(id); return !!id && (id === meId() || (!!p && !!p.team && p.members.indexOf(meId()) >= 0)); };
+const tTitle = () => T.mode === 'auto' ? (T.kind === 'realistic' ? '🏟️ Torneo Realista' : '⚽ Torneo Clásico') : '🏆 Torneo Personalizado';
 function pname(id) {
-  const p = pl(id); if (!p) return 'Por definir';
-  return (p.bot ? '🤖 ' : '') + (T.mode === 'custom' && id === T.adminId ? '👑 ' : '') + esc(p.name);
+  const p = ent(id); if (!p) return 'Por definir';
+  return (p.team ? '👥 ' : p.bot ? '🤖 ' : '') + (T.mode === 'custom' && id === T.adminId ? '👑 ' : '') + esc(p.name);
 }
 function scoreCell(m, id) {
   if (!m.done) return '-';
@@ -414,7 +479,7 @@ function acts(m) {
   return (pHuman(m.a) || pHuman(m.b) ? '<button class="ot-mini" data-act="play" data-m="' + m.id + '">▶ JUGAR</button>' : '') + '<button class="ot-mini blue" data-act="sim" data-m="' + m.id + '">🎲 SIMULAR</button>';
 }
 function teamRow(m, id) {
-  return '<div class="ot-team' + (m.w && m.w === id ? ' win' : '') + (id && id === meId() ? ' me' : '') + '"><span>' + pname(id) + '</span><b>' + scoreCell(m, id) + '</b></div>';
+  return '<div class="ot-team' + (m.w && m.w === id ? ' win' : '') + (id && isMine(id) ? ' me' : '') + '"><span>' + pname(id) + '</span><b>' + scoreCell(m, id) + '</b></div>';
 }
 function matchCard(m) {
   return '<div class="ot-match' + (stageSet.has(m.id) && m.a && m.b && !m.done ? ' ready' : '') + '">' + teamRow(m, m.a) + teamRow(m, m.b) +
@@ -425,30 +490,41 @@ const roundName = n => ({ 8: 'OCTAVOS', 4: 'CUARTOS', 2: 'SEMIFINALES', 1: 'FINA
 const selHtml = (key, label, opts, val) => '<label class="ot-f"><span>' + label + '</span><select class="ot-in" data-set="' + key + '">' + opts.map(o => '<option value="' + o[0] + '"' + (String(o[0]) === String(val) ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>';
 const platB = p => '<span title="' + PLAT_LBL[p.plat] + '">' + (PLAT_ICON[p.plat] || '') + '</span>';
 function rulesChips() {
-  const s = T.settings;
-  return '<div class="ot-chips"><span class="ot-badge">👥 ' + T.size + ' jugadores</span><span class="ot-badge">⏲️ ' + s.duration + ' min</span><span class="ot-badge">' + (s.gameMode === 'realista' ? '🟥 Realista' : '⚽ Clásico') + '</span><span class="ot-badge">⚖️ ' + (s.tiebreak === 'penalties_only' ? 'Penales directo' : 'Tiempo extra + penales') + '</span><span class="ot-badge">' + (s.format === 'groups' ? '📊 Grupos + Eliminatorias' : '⚔️ Eliminación directa · partido único') + '</span>' + (T.mode === 'custom' ? '<span class="ot-badge">🌐 Crossplay ' + (s.crossplay ? 'ACTIVADO' : 'DESACTIVADO') + '</span>' : '') + '</div>';
+  const s = T.settings, r = ruleOf(s), auto = T.mode === 'auto', pend = auto && T.phase === 'lobby', ts = T.teamSize || 1;
+  const sizeB = auto ? '👥 ' + (pend ? 'Equipos adaptativos' : ts + 'v' + ts + ' · 4 equipos') : '👥 ' + T.size + ' jugadores';
+  const ruleB = pend && T.kind === 'classic' ? '🗳️ 3 goles o 5 min (se vota)' : r.rule === 'goals3' ? '🥅 3 goles' : r.rule === 'min5' ? '⏲️ 5 min · sin límite de goles' : '⏲️ 5 min';
+  const tbB = pend ? '🗳️ Desempate (se vota)' : '⚖️ ' + (s.tiebreak === 'penalties_only' ? 'Penales directo' : 'Tiempo extra + penales');
+  return '<div class="ot-chips"><span class="ot-badge">' + sizeB + '</span><span class="ot-badge">' + ruleB + '</span><span class="ot-badge">' + (s.gameMode === 'realista' ? '🟥 Realista' : '⚽ Clásico') + '</span><span class="ot-badge">' + tbB + '</span><span class="ot-badge">⚔️ Eliminación directa · partido único</span>' + (T.mode === 'custom' ? '<span class="ot-badge">🌐 Crossplay ' + (s.crossplay ? 'ACTIVADO' : 'DESACTIVADO') + '</span>' : '') + '</div>';
 }
 function head(title) {
   return '<div class="ot-row"><button class="ot-btn dark" data-act="leave">← Volver</button><div class="ot-h">' + title + '</div>' +
     (T && T.mode === 'custom' && isAdmin() ? '<span class="ot-badge admin">👑 ADMINISTRADOR</span>' : '') + '</div>';
 }
-function viewHub() {
-  return '<div class="ot-grid2"><div class="ot-card"><div class="ot-h">⚡ Torneos Automáticos</div><p class="ot-p">Emparejamiento automático de 4, 8 o 16 jugadores. Si faltan jugadores, completá los cupos con bots inteligentes y empezá al instante.</p><div class="ot-chips"><span class="ot-badge auto">Votación de formato</span><span class="ot-badge auto">Votación de desempate</span></div><button class="ot-btn" data-act="go-auto">⚡ JUGAR TORNEO</button></div>' +
-    '<div class="ot-card"><div class="ot-h">👑 Torneos Personalizados</div><p class="ot-p">Creá tu propio torneo con código compartible y sé el ADMINISTRADOR: definí cupo, crossplay, duración, modo, desempate y votaciones.</p><div class="ot-chips"><span class="ot-badge admin">👑 Rol ADMINISTRADOR</span></div><button class="ot-btn gold" data-act="go-custom">👑 CREAR / UNIRME</button></div></div>';
+function autoRoom(kind) {
+  const cl = kind === 'classic';
+  const title = cl ? '⚽ Torneo Clásico (1v1 / 2v2 / 3v3 · Eliminación Directa)' : '🏟️ Torneo Realista (Adaptativo · Eliminación Directa)';
+  const desc = cl ? 'Se adapta a equipos de 1, 2 o 3 jugadores según los inscriptos (1–4 → 1v1 · 5–8 → 2v2 · 9–12 → 3v3). Regla a 3 goles o 5 minutos sin límite de goles, con votación de desempate (Tiempo extra + Penales vs. Penales directo).'
+    : 'Los equipos se adaptan a la cantidad de gente que se une y los puestos libres se completan con bots. Partidos de 5 minutos con votación de desempate (Tiempo extra + Penales vs. Penales directo).';
+  return '<div class="ot-room"><div class="ot-h">' + title + '</div><div class="ot-chips">' + (cl ? '<span class="ot-badge auto">🥅 3 goles o ⏲️ 5 min</span>' : '<span class="ot-badge auto">⏲️ 5 min</span>') +
+    '<span class="ot-badge auto">⚔️ Partido único</span><span class="ot-badge auto">🗳️ Votación de desempate</span><span class="ot-badge">👥 Cupo 12 · arranca al completarse</span></div><p class="ot-p">' + desc + '</p>' +
+    '<div class="ot-row"><button class="ot-btn" data-act="join-auto" data-k="' + kind + '">Unirse</button><button class="ot-btn blue" data-act="bots-auto" data-k="' + kind + '">🤖 Completar con bots e iniciar</button></div></div>';
 }
-function viewCustomHub() {
-  return '<div class="ot-row"><button class="ot-btn dark" data-act="back-hub">← Volver</button><div class="ot-h">👑 Torneos Personalizados</div></div>' +
-    '<div class="ot-grid2"><div class="ot-card"><div class="ot-h">Crear torneo propio</div><p class="ot-p">Vas a ser el 👑 ADMINISTRADOR y recibirás un código para compartir con tus amigos.</p><button class="ot-btn gold" data-act="create-custom">👑 CREAR TORNEO</button></div>' +
-    '<div class="ot-card"><div class="ot-h">Unirme con código</div><div class="ot-row"><input id="ot-code" class="ot-in" maxlength="20" placeholder="Código (futtorneo-1234)" autocomplete="off"><button class="ot-btn blue" data-act="join-custom">UNIRME</button></div></div></div>';
+function viewHub() {
+  return '<div class="ot-grid2 ot-cols"><div class="ot-card"><div class="ot-ch">⚡ TORNEOS AUTOMÁTICOS</div><div class="ot-sub">Eliminación Directa · Partido Único</div>' + autoRoom('classic') + autoRoom('realistic') + '</div>' +
+    '<div class="ot-card ot-create"><div class="ot-ch">👑 TORNEO PERSONALIZADO</div><p class="ot-p">Convertite en ADMINISTRADOR de tu propio torneo: elegí formato de eliminación directa, cupo, modo Clásico (3 goles o 5 min) / Realista, desempate, crossplay y si habilitás votaciones</p>' +
+    '<div class="ot-chips"><span class="ot-badge admin">👑 Rol ADMINISTRADOR</span></div><button class="ot-btn gold" data-act="create-custom">👑 CREAR TORNEO</button>' +
+    '<div class="ot-div">— o unite a uno existente —</div><div class="ot-row"><input id="ot-code" class="ot-in" maxlength="20" placeholder="Código (futtorneo-1234)" autocomplete="off"><button class="ot-btn blue" data-act="join-custom">UNIRME</button></div></div></div>';
 }
 function viewLobby() {
   const auto = T.mode === 'auto', adm = isAdmin(), me = meId();
-  let h = head(auto ? '⚡ Torneo Automático' : '🏆 Torneo Personalizado');
+  let h = head(tTitle());
   if (!auto) {
     h += '<div class="ot-card"><div class="ot-sub">Código para compartir</div><div class="ot-row"><span class="ot-code">' + (T.code ? esc(T.code) : (net.offline ? 'Solo local (sin conexión)' : 'Generando código…')) + '</span>' +
       (T.code ? '<button class="ot-btn blue" data-act="copy-code">📋 Copiar</button>' : '') + '</div></div>';
   } else {
-    h += '<div class="ot-card"><div class="ot-sub">Cantidad de jugadores</div><div class="ot-row">' + [4, 8, 16].map(n => '<button class="ot-chip' + (T.size === n ? ' on' : '') + '" data-act="size" data-n="' + n + '">' + n + '</button>').join('') + '</div><p class="ot-p">🔎 Buscando jugadores online… (' + T.players.length + '/' + T.size + '). Podés iniciar ya: los cupos vacíos se completan con bots inteligentes 🤖.</p></div>';
+    const ts = autoTeamSize();
+    h += '<div class="ot-card"><div class="ot-sub">Equipos adaptativos</div><div class="ot-chips"><span class="ot-badge auto">👥 ' + ts + 'v' + ts + ' · 4 equipos</span></div><p class="ot-p">🔎 Esperando jugadores… (' + T.players.length + '/' + T.size + '). Con los inscriptos actuales se arman equipos de ' + ts + ' (' + ts + 'v' + ts + '). El torneo arranca solo al completarse el cupo; también podés iniciar ya y los puestos libres se completan con bots 🤖.</p></div>' +
+      '<div class="ot-card"><div class="ot-h">📜 Reglas</div>' + rulesChips() + '<p class="ot-p">🗳️ Antes de empezar se vota: ' + (T.kind === 'classic' ? 'regla (3 goles o 5 min) y ' : '') + 'desempate (Tiempo extra + Penales o Penales directo).</p></div>';
   }
   h += '<div class="ot-card"><div class="ot-h">👥 Jugadores (' + T.players.length + '/' + T.size + ')</div><div class="ot-slots">';
   for (let i = 0; i < T.size; i++) {
@@ -462,10 +538,10 @@ function viewLobby() {
       selHtml('size', '👥 Cupo del torneo', [[4, '4 jugadores'], [8, '8 jugadores'], [16, '16 jugadores']], T.size) +
       selHtml('crossplay', '🌐 Crossplay', [['on', '🌐 Crossplay: ACTIVADO'], ['off', '🌐 Crossplay: DESACTIVADO']], s.crossplay ? 'on' : 'off') +
       '<label class="ot-f"><span>🏆 Formato de competición</span><select class="ot-in" disabled><option>⚔️ Eliminación directa (partido único)</option></select></label>' +
-      selHtml('duration', '⏲️ Duración', [['3', '3 min'], ['5', '5 min'], ['7', '7 min']], s.duration) +
-      selHtml('gameMode', '🎮 Modo', [['clasico', '⚽ Clásico'], ['realista', '🟥 Realista']], s.gameMode) +
+      selHtml('gameMode', '🎮 Modo', [['clasico', '⚽ Clásico'], ['realista', '🟥 Realista (5 min)']], s.gameMode) +
+      (s.gameMode === 'clasico' ? selHtml('classicRule', '⚽ Regla del Clásico', [['goals3', '🥅 3 goles'], ['min5', '⏲️ 5 min · sin límite de goles']], s.classicRule) : '') +
       selHtml('tiebreak', '⚖️ Desempate', [['extra_penalties', '⏱️ Tiempo extra + Penales'], ['penalties_only', '🎯 Penales directo']], s.tiebreak) +
-      '</div><label class="ot-sw"><input type="checkbox" data-set="votes"' + (s.votes ? ' checked' : '') + '><span>🗳️ Permitir votaciones de participantes (desempate y duración) antes de empezar</span></label>' +
+      '</div><label class="ot-sw"><input type="checkbox" data-set="votes"' + (s.votes ? ' checked' : '') + '><span>🗳️ Permitir votaciones de participantes (desempate y regla del Clásico) antes de empezar</span></label>' +
       '<label class="ot-sw"><input type="checkbox" data-set="fillBots"' + (T.fillBots ? ' checked' : '') + '><span>🤖 Completar cupos libres con bots inteligentes</span></label></div>';
   } else if (!auto) {
     h += '<div class="ot-card"><div class="ot-h">📜 Reglas del torneo</div>' + rulesChips() + '<p class="ot-p">' + (T.settings.votes ? '🗳️ Las votaciones están habilitadas: vas a poder votar antes de empezar.' : '🗳️ Votaciones deshabilitadas: rigen las reglas del administrador.') + '</p></div>';
@@ -485,7 +561,7 @@ function viewVote() {
 }
 function viewRun() {
   stageSet = new Set(stageMatches().map(m => m.id));
-  let h = head(T.mode === 'auto' ? '⚡ Torneo Automático' : '🏆 Torneo Personalizado') + '<div class="ot-card">' + rulesChips() + '</div>';
+  let h = head(tTitle()) + '<div class="ot-card">' + rulesChips() + '</div>';
   if (T.decided && T.decided.length) h += '<div class="ot-card"><div class="ot-h">🗳️ Votaciones</div>' + T.decided.map(x => '<div class="ot-p">' + esc(x) + '</div>').join('') + '</div>';
   if (T.champion) h += '<div class="ot-champ">🏆 CAMPEÓN DEL TORNEO<b>' + pname(T.champion) + '</b></div>';
   if (isAdmin() && T.phase === 'run') h += '<div class="ot-row"><button class="ot-btn blue" data-act="simstage">⏩ SIMULAR ETAPA</button><span class="ot-p">Los partidos con ▶ JUGAR se envían a la cancha; 🎲 SIMULAR resuelve al instante.</span></div>';
@@ -505,12 +581,13 @@ function render() {
   if (!root) return;
   syncGlobals();
   let h;
-  if (!T) h = V === 'customHub' ? viewCustomHub() : viewHub();
+  if (!T) h = viewHub();
   else if (T.phase === 'lobby') h = viewLobby();
   else if (T.phase === 'vote' && T.vote) h = viewVote();
   else h = viewRun();
   root.innerHTML = '<div class="ot-wrap">' + h + '</div>';
   tick(true);
+  if (chat.el && chat.open) chatInv();
 }
 function tick(noClose) {
   if (!T || T.phase !== 'vote' || !T.vote || !root) return;
@@ -523,12 +600,19 @@ function tick(noClose) {
 function ensureTick() { if (!timer) timer = setInterval(() => tick(false), 250); }
 
 /* ---------- eventos de UI ---------- */
+function startLobby() {
+  if (!T || !isAdmin() || T.phase !== 'lobby') return;
+  if (T.mode === 'custom' && !T.fillBots && T.players.length < T.size) return toast('⚠️ Faltan jugadores: esperá que se unan o activá "Completar con bots".');
+  if (T.mode === 'auto' || T.fillBots) fillBots(); else T.size = T.players.length;
+  if (T.mode === 'auto') startVote(T.kind === 'classic' ? ['rule', 'tiebreak'] : ['tiebreak']);
+  else if (T.settings.votes) startVote(T.settings.gameMode === 'clasico' ? ['rule', 'tiebreak'] : ['tiebreak']);
+  else startTournament();
+  commit();
+}
 function onClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-act]') : null; if (!el) return;
   const a = el.dataset.act;
-  if (a === 'go-auto') { T = newT('auto'); net.role = 'host'; V = 'tour'; ensureTick(); render(); }
-  else if (a === 'go-custom') { V = 'customHub'; render(); }
-  else if (a === 'back-hub') { V = 'hub'; render(); }
+  if (a === 'join-auto' || a === 'bots-auto') { if (joinAuto(el.dataset.k) && a === 'bots-auto') startLobby(); }
   else if (a === 'leave') leave();
   else if (a === 'create-custom') { leave(true); T = newT('custom'); net.role = 'host'; V = 'tour'; ensureTick(); netHostOpen(); render(); }
   else if (a === 'join-custom') { const i = $('ot-code'); netJoin(i ? i.value : ''); }
@@ -537,16 +621,7 @@ function onClick(e) {
     const ok = () => toast('📋 Código copiado: ' + c);
     try { navigator.clipboard.writeText(c).then(ok, () => toast('Código: ' + c)); } catch (er) { toast('Código: ' + c); }
   }
-  else if (a === 'size' && T && T.phase === 'lobby') { T.size = +el.dataset.n; commit(); }
-  else if (a === 'start' && T && isAdmin() && T.phase === 'lobby') {
-    if (T.mode === 'custom' && !T.fillBots && T.players.length < T.size) return toast('⚠️ Faltan jugadores: esperá que se unan o activá "Completar con bots".');
-    if (T.mode === 'auto' || T.fillBots) fillBots();
-    else { T.size = T.players.length; }
-    if (T.mode === 'auto') startVote(['format', 'tiebreak']);
-    else if (T.settings.votes) startVote(['tiebreak', 'duration']);
-    else startTournament();
-    commit();
-  }
+    else if (a === 'start') startLobby();
   else if (a === 'vote' && T && T.phase === 'vote') {
     if (net.role === 'client') { try { net.conn.send({ t: 'tv', k: el.dataset.k, v: el.dataset.v }); } catch (er) {} if (T.vote.ballots[el.dataset.k]) T.vote.ballots[el.dataset.k][meId()] = el.dataset.v; else T.vote.ballots[el.dataset.k] = { [meId()]: el.dataset.v }; render(); }
     else castVote('host', el.dataset.k, el.dataset.v);
@@ -574,6 +649,154 @@ function mount(r) {
   render();
 }
 
+/* ---------- unirse a un Torneo Automático (hub y chat) ---------- */
+function joinAuto(kind) {
+  kind = kind === 'realistic' ? 'realistic' : 'classic';
+  if (T && !(T.mode === 'auto' && T.phase === 'lobby')) { toast('⚠️ Ya estás en un torneo: salí de él para unirte a otro.'); return false; }
+  if (T && T.kind === kind) { V = 'tour'; render(); return true; }
+  leave(true); T = newT('auto', kind); net.role = 'host'; V = 'tour'; ensureTick(); render();
+  return true;
+}
+function goTorneos() {
+  const b = Array.from(D.querySelectorAll('button')).find(x => tabKind(x) === 'torneos');
+  tabHint = 'torneos';
+  if (b) { try { b.click(); } catch (e) {} }
+  setTimeout(() => { const r = $('online-tournaments-root'); if (r) mount(r); applyTabs('torneos'); setTimeout(() => applyTabs(), 120); }, 100);
+}
+
+/* ====================== 💬 CHAT GLOBAL DEL LOBBY ====================== */
+const CHAT_MAX = 30, CHAT_LEN = 100, CHAT_CD = 2000, CHAT_KEY = 'fut_lobby_chat', CHAT_CH = 'fut-lobby-chat';
+const QUICK = ['⚽ ¡Armamos sala!', '🏆 ¡Entren al Torneo!', '🎮 1v1 ahora', '👋 Buenas'];
+const LEET = { '@': 'a', '4': 'a', '3': 'e', '1': 'i', '!': 'i', '|': 'i', '0': 'o', '$': 's', '5': 's', 'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u', 'ñ': 'n' };
+const BAD_RE = /\b(?:hijo\s*de\s*put[ao]|hdp|hdmp|put[ao]s?|mierdas?|forr[oa]s?|pij[ao]s?|verga|pendej[oa]s?|idiota|estupid[oa]s?|mogolic[oa]s?|nazi|fuck\w*|shit\w*|bitch\w*|cunt|nigg\w*|fagg?ot|retard\w*)\b/g;
+const chat = { msgs: [], seen: new Set(), open: false, unread: 0, last: 0, lastTxt: '', el: null, bc: null, fb: null, fbTry: 0, t0: Date.now(), invSig: '', ht: null, uid: 'u' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36) };
+const chatQ = sel => chat.el ? chat.el.querySelector(sel) : null;
+const chatMine = m => m.id.indexOf(chat.uid) === 0;
+function chatClean(t) {
+  t = String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, CHAT_LEN);
+  const n = t.toLowerCase().replace(/[@4310!|$5áéíóúñ]/g, c => LEET[c]);
+  if (n.length !== t.length) return t;
+  let out = t, m; const hits = []; BAD_RE.lastIndex = 0;
+  while ((m = BAD_RE.exec(n))) { hits.push([m.index, m[0].length]); if (!m[0].length) BAD_RE.lastIndex++; }
+  hits.forEach(h => { out = out.slice(0, h[0]) + '*'.repeat(h[1]) + out.slice(h[0] + h[1]); });
+  return out;
+}
+function chatSan(m) {
+  if (!m || typeof m !== 'object') return null;
+  const txt = chatClean(m.txt), id = String(m.id || '').replace(/[^\w-]/g, '').slice(0, 48);
+  if (!txt || !id) return null;
+  return { id, nick: chatClean(m.nick || 'Jugador').slice(0, 16) || 'Jugador', plat: m.plat === 'mobile' ? 'mobile' : 'pc', ts: +m.ts > 0 ? +m.ts : Date.now(), txt, inv: m.inv === 'classic' || m.inv === 'realistic' ? m.inv : null, n: Math.max(0, Math.min(12, (+m.n) | 0)) };
+}
+function chatMsgHtml(m) {
+  const tm = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), who = (PLAT_ICON[m.plat] || '') + ' ' + esc(m.nick);
+  if (m.inv) return '<div class="oc-m inv"><span class="oc-t">' + tm + '</span>📢 <b>' + who + '</b> invita al <b>' + (m.inv === 'classic' ? '⚽ Torneo Clásico' : '🏟️ Torneo Realista') + '</b> (' + m.n + '/12) <button type="button" class="oc-btn" data-oc="join" data-k="' + m.inv + '">Unirse</button></div>';
+  return '<div class="oc-m' + (chatMine(m) ? ' me' : '') + '"><span class="oc-t">' + tm + '</span><b>' + who + ':</b> ' + esc(m.txt) + '</div>';
+}
+function chatRender() {
+  if (!chat.el) return;
+  const box = chatQ('.oc-msgs'), bd = chatQ('.oc-badge'), ar = chatQ('.oc-arrow');
+  if (box) { box.innerHTML = chat.msgs.length ? chat.msgs.map(chatMsgHtml).join('') : '<div class="oc-empty">Todavía no hay mensajes. ¡Escribí el primero! 👋</div>'; box.scrollTop = box.scrollHeight; }
+  if (bd) { bd.hidden = chat.open || chat.unread <= 0; bd.textContent = chat.unread > 99 ? '99+' : String(chat.unread); }
+  if (ar) ar.textContent = chat.open ? '▼' : '▲';
+}
+function chatInv() {
+  const el = chatQ('.oc-inv'); if (!el) return;
+  const inRoom = k => !!T && T.mode === 'auto' && T.phase === 'lobby' && T.kind === k;
+  const html = ['classic', 'realistic'].map(k => '<div class="oc-room"><span>' + (k === 'classic' ? '⚽ Torneo Clásico' : '🏟️ Torneo Realista') + ' (' + (inRoom(k) ? humans().length : 0) + '/12) · </span><button type="button" class="oc-btn" data-oc="join" data-k="' + k + '">' + (inRoom(k) ? '✅ Dentro' : 'Unirse') + '</button></div>').join('') +
+    '<button type="button" class="oc-btn gold" data-oc="invite">📢 Invitar al torneo</button>';
+  if (html !== chat.invSig) { chat.invSig = html; el.innerHTML = html; }
+}
+function chatHint(t) {
+  const h = chatQ('.oc-hint'); if (!h) return;
+  h.textContent = t; clearTimeout(chat.ht); chat.ht = setTimeout(() => { h.textContent = ''; }, 2500);
+}
+function chatSave() { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs)); } catch (e) {} }
+function chatAdd(m) {
+  if (!m || chat.seen.has(m.id)) return false;
+  chat.seen.add(m.id); chat.msgs.push(m); chat.msgs.sort((a, b) => a.ts - b.ts);
+  if (chat.msgs.length > CHAT_MAX) chat.msgs = chat.msgs.slice(-CHAT_MAX);
+  if (!chat.open && !chatMine(m) && m.ts >= chat.t0 - 1000) chat.unread++;
+  chatSave(); chatRender(); return true;
+}
+function chatFb() {
+  if (chat.fb) return;
+  try {
+    if (!window.firebase || typeof window.firebase.database !== 'function') return;
+    const ref = window.firebase.database().ref('lobbyChat');
+    ref.limitToLast(CHAT_MAX).on('child_added', snap => { try { chatAdd(chatSan(snap.val())); } catch (e) {} });
+    chat.fb = ref;
+  } catch (e) { chat.fb = null; }
+}
+function chatPublish(m) {
+  try { if (chat.bc) chat.bc.postMessage(m); } catch (e) {}
+  try { if (chat.fb) Promise.resolve(chat.fb.push(m)).catch(() => {}); } catch (e) {}
+}
+function chatSend(txt, inv) {
+  const now = Date.now(), left = CHAT_CD - (now - chat.last);
+  if (left > 0) { chatHint('⏳ Esperá ' + Math.ceil(left / 1000) + 's antes de enviar otro mensaje.'); return false; }
+  txt = inv ? '📢 invitación' : chatClean(txt);
+  if (!txt) return false;
+  if (!inv && txt === chat.lastTxt && now - chat.last < 10000) { chatHint('🚫 Mensaje repetido.'); return false; }
+  const m = { id: chat.uid + '-' + now.toString(36) + rnd(10000), nick: nick(), plat: plat(), ts: now, txt, inv: inv || null, n: inv ? Math.max(1, T ? humans().length : 1) : 0 };
+  chat.last = now; chat.lastTxt = txt;
+  if (chat.el) { chat.el.classList.add('cool'); setTimeout(() => { if (chat.el) chat.el.classList.remove('cool'); }, CHAT_CD); }
+  chatAdd(m); chatPublish(m); return true;
+}
+function chatSendInput() {
+  const i = chatQ('#oc-in'); if (!i) return;
+  if (chatSend(i.value)) i.value = '';
+}
+function chatSetOpen(v) {
+  chat.open = !!v;
+  if (chat.el) { if (chat.open) chat.el.classList.add('open'); else chat.el.classList.remove('open'); }
+  if (chat.open) { chat.unread = 0; chat.invSig = ''; chatInv(); }
+  chatRender();
+}
+function chatInvite() {
+  const inAuto = !!T && T.mode === 'auto' && T.phase === 'lobby', k = inAuto ? T.kind : 'classic';
+  if (CHAT_CD - (Date.now() - chat.last) > 0) return chatHint('⏳ Esperá un momento antes de invitar de nuevo.');
+  if (!inAuto && !joinAuto(k)) return;
+  chatSend('', k); goTorneos(); chatInv();
+}
+function chatClick(e) {
+  const el = e.target && e.target.closest ? e.target.closest('[data-oc]') : null; if (!el) return;
+  const a = el.dataset.oc;
+  if (a === 'toggle') chatSetOpen(!chat.open);
+  else if (a === 'send') chatSendInput();
+  else if (a === 'quick') chatSend(QUICK[+el.dataset.i] || '');
+  else if (a === 'join') { if (joinAuto(el.dataset.k)) { goTorneos(); chatSetOpen(false); } }
+  else if (a === 'invite') chatInvite();
+}
+function chatBuild() {
+  if (chat.el || !D.body) return;
+  const d = D.createElement('div'); d.id = 'ot-chat';
+  d.innerHTML = '<div class="oc-bar" data-oc="toggle"><span>💬 Chat Global<i class="oc-badge" hidden></i></span><span class="oc-arrow">▲</span></div>' +
+    '<div class="oc-panel"><div class="oc-inv"></div><div class="oc-msgs"></div><div class="oc-quick">' +
+    QUICK.map((q, i) => '<button type="button" class="oc-q" data-oc="quick" data-i="' + i + '">' + esc(q) + '</button>').join('') +
+    '</div><div class="oc-row"><input id="oc-in" maxlength="' + CHAT_LEN + '" placeholder="Escribí un mensaje…" autocomplete="off"><button type="button" class="oc-btn" data-oc="send">Enviar</button></div><div class="oc-hint"></div></div>';
+  d.addEventListener('click', chatClick);
+  d.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'oc-in') { e.preventDefault(); chatSendInput(); } });
+  D.body.appendChild(d); chat.el = d;
+}
+function chatTick() {
+  if (!chat.el) return;
+  const lob = $('screen-lobby'), r = $('online-tournaments-root');
+  const vis = lob ? (lob.offsetParent !== null || lob.getClientRects().length > 0) : !!(r && r.offsetParent !== null);
+  if (vis) { chat.el.classList.add('show'); D.body.classList.add('ot-chat-on'); } else { chat.el.classList.remove('show'); D.body.classList.remove('ot-chat-on'); }
+  if (!chat.fb && chat.fbTry < 8) { chat.fbTry++; chatFb(); }
+  if (chat.open) chatInv();
+}
+function chatInit() {
+  chatBuild(); if (!chat.el) return;
+  try { const arr = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); if (Array.isArray(arr)) arr.forEach(x => { const m = chatSan(x); if (m) chatAdd(m); }); } catch (e) {}
+  try { if (typeof BroadcastChannel !== 'undefined') { chat.bc = new BroadcastChannel(CHAT_CH); chat.bc.onmessage = ev => chatAdd(chatSan(ev.data)); } } catch (e) { chat.bc = null; }
+  window.addEventListener('storage', ev => {
+    if (ev.key !== CHAT_KEY || !ev.newValue) return;
+    try { const arr = JSON.parse(ev.newValue); if (Array.isArray(arr)) arr.forEach(x => chatAdd(chatSan(x))); } catch (e) {}
+  });
+  chatFb(); chatRender(); chatInv(); chatTick(); setInterval(chatTick, 1000);
+}
+
 /* ---------- API pública ---------- */
 window.OnlineTournaments = {
   getState: () => T ? JSON.parse(JSON.stringify(T)) : null,
@@ -584,16 +807,57 @@ window.OnlineTournaments = {
     finish(m, Math.max(0, +r.a | 0), Math.max(0, +r.b | 0), { pa: r.pa == null ? null : +r.pa, pb: r.pb == null ? null : +r.pb, et: !!r.et });
     commit(); return true;
   },
-  open: () => mount($('online-tournaments-root'))
+  /* Para sumar un jugador humano a la sala automática en espera (arranca solo al completar el cupo) */
+  addAutoPlayer(p) {
+    if (!T || T.mode !== 'auto' || T.phase !== 'lobby' || T.players.length >= T.size || !p) return false;
+    T.players.push({ id: String(p.id || 'u' + (++T.seq)), name: String(p.name || 'Jugador').slice(0, 16), plat: p.plat === 'mobile' ? 'mobile' : 'pc', bot: false });
+    commit(); return true;
+  },
+  open: () => mount($('online-tournaments-root')),
+  chat: { send: txt => chatSend(txt), open: () => chatSetOpen(true), close: () => chatSetOpen(false), messages: () => chat.msgs.slice() }
 };
 
 /* ---------- arranque ---------- */
+/* ---------- pestañas SALAS / TORNEOS: activa en verde, inactiva en gris ---------- */
+let tabHint = null;
+function tabKind(b) {
+  if (!b || b.classList.contains('ot-quick') || (root && root.contains(b))) return null;
+  const t = (b.textContent || '').replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '').toUpperCase();
+  return t === 'SALAS' ? 'salas' : t === 'TORNEOS' ? 'torneos' : null;
+}
+function activeTab() {
+  const r = $('online-tournaments-root');
+  if (r && r.isConnected) return (r.offsetParent !== null || r.getClientRects().length) ? 'torneos' : 'salas';
+  return tabHint || 'salas';
+}
+function applyTabs(which) {
+  which = which || activeTab();
+  D.querySelectorAll('button').forEach(b => {
+    const k = tabKind(b); if (!k) return;
+    const on = k === which, st = b.style;
+    st.setProperty('background', on ? 'linear-gradient(180deg,#5fd35a 0%,#38a83a 100%)' : '#334155', 'important');
+    st.setProperty('color', on ? '#052e16' : '#cbd5e1', 'important');
+    st.setProperty('filter', 'none', 'important');
+    st.setProperty('box-shadow', on ? '0 3px 0 #0a1f3d' : '0 2px 0 rgba(0,0,0,.35)', 'important');
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+function initTabs() {
+  D.addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null, k = tabKind(b); if (!k) return;
+    tabHint = k; applyTabs(k); setTimeout(() => applyTabs(), 80); setTimeout(() => applyTabs(), 350);
+  }, true);
+  setInterval(() => applyTabs(), 600);
+  applyTabs();
+}
 function init() {
-  injectCss();
+  injectCss(); initTabs(); chatInit();
   if (!injectQuick()) { let n = 0; const iv = setInterval(() => { if (injectQuick() || ++n > 20) clearInterval(iv); }, 500); }
   D.addEventListener('online-lobby-tab', e => {
     const d = (e && e.detail) || {};
+    tabHint = d.tab === 'torneos' ? 'torneos' : 'salas';
     if (d.tab === 'torneos') mount(d.root || $('online-tournaments-root'));
+    applyTabs(); setTimeout(() => applyTabs(), 80);
   });
   const r = $('online-tournaments-root'); if (r) mount(r);
 }

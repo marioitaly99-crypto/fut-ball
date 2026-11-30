@@ -2831,17 +2831,22 @@ let last=performance.now(),acc=0;
  const $$=id=>document.getElementById(id);
  function colors(a,b){let i=hs(a),j=hs(b);if(i===j)j=(j+3)%PAL.length;
   return{red:{n:2,c1:PAL[i][0],c2:PAL[i][1],st:'v1'},blue:{n:2,c1:PAL[j][0],c2:PAL[j][1],st:'v1'}}}
- function addBots(team,total,leadName){
-  let have=G.players.filter(p=>p.team===team).length,first=!!leadName;
-  while(have<total){const n=botSeq++,b=mk(first?leadName:'Bot '+n,String(n%99||1),team,true);first=false;
+ function addBots(team,total,leadName,names){
+  let have=G.players.filter(p=>p.team===team).length;const q=(names||[]).slice(),first0=!!leadName&&!q.length;let first=first0;
+  while(have<total){const n=botSeq++,nm=q.length?q.shift():first?leadName:'Bot '+n,b=mk(nm,String(n%99||1),team,true);first=false;
    if(typeof placeFree==='function')placeFree(b);G.players.push(b);have++}}
- function startMatch(d,side){
-  const real=d.gameMode==='realista',A=(d.a&&d.a.name)||'Local',B=(d.b&&d.b.name)||'Visitante';
+ function memberNames(list){return Array.isArray(list)?list.map(x=>({n:String(typeof x==='string'?x:(x&&(x.name||x.nick||x.username))||'').trim(),h:!!(x&&typeof x==='object'&&x.id==='host')})).filter(x=>x.n):[]}
+ function startMatch(d,side,o){
+  o=o||{};const real=o.rule==='realista'||(!o.rule&&d.gameMode==='realista'),team23=!real&&(o.rule==='clasico'||!o.rule)&&(o.teamSize===2||o.teamSize===3),
+   A=(d.a&&d.a.name)||'Local',B=(d.b&&d.b.name)||'Visitante';
   enter({id:Date.now(),name:'Torneo: '+A+' vs '+B,size:real?'realista':'mediana',mode:real?'realista':'clasico',owner:user.nick,test:false},true);
-  G.duration=Math.max(60,(+d.duration||5)*60);G.goalLimit=0;G.uni=colors(A,B);
+  G.duration=real&&o.rule==='realista'?300:Math.max(60,(+d.duration||5)*60);G.goalLimit=o.goalLimit>0?o.goalLimit:0;G.uni=colors(A,B);
   me.team=side;me.name=side==='red'?A:B;
-  const opp=side==='red'?'blue':'red',rival=side==='red'?B:A,tot=real?11:1;
-  addBots(opp,tot,rival);if(real)addBots(side,tot);
+  const opp=side==='red'?'blue':'red',rival=side==='red'?B:A,tot=real?11:team23?o.teamSize:1;
+  let own=(side==='red'?o.ma:o.mb)||[],oth=(side==='red'?o.mb:o.ma)||[];
+  if(own.length&&(real||team23)){let i=own.findIndex(x=>x.h||x.n===user.nick);if(i<0)i=0;me.name=own[i].n;own=own.filter((_,k)=>k!==i)}else own=[];
+  oth=(real||team23)?oth:[];
+  addBots(opp,tot,rival,oth.map(x=>x.n).slice(0,tot));if(real||team23)addBots(side,tot,null,own.map(x=>x.n).slice(0,tot-1));
   uniqueBotNums();assignRoles();restart();
   TM={id:d.matchId,ko:!!d.knockout,side,done:false,res:null,base:G.duration};
   showEv('🏆 '+A+' vs '+B,2800);hud()}
@@ -2850,7 +2855,8 @@ let last=performance.now(),acc=0;
    const d=e&&e.detail;if(!d||TM||typeof enter!=='function')return;
    /* el motor local solo puede jugarlo quien administra el torneo; el resto se simula en el cuadro */
    const side=d.a&&d.a.id==='host'?'red':d.b&&d.b.id==='host'?'blue':null;if(!side)return;
-   e.preventDefault();startMatch(d,side)
+   const gl=Math.floor(+d.goalLimit||0),ts=Math.floor(+d.teamSize||0),rule=String(d.rule||'').toLowerCase();
+   e.preventDefault();startMatch(d,side,{goalLimit:gl>0?gl:0,teamSize:ts,rule,ma:memberNames(d.a?.members),mb:memberNames(d.b?.members)})
   }catch(err){console.warn('[TORNEO]',err);TM=null}
  },true);
  /* Empate en tiempo reglamentario */
