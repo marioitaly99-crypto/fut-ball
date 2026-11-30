@@ -2822,5 +2822,69 @@ let last=performance.now(),acc=0;
  end=function(){const r=_end.apply(this,arguments);try{finalize()}catch(e){console.warn('[MATCH_STATS]',e)}return r};
 })();
 </script>
-<script src="TutorialMode.js"></script></body>
+<script src="TutorialMode.js"></script><script>
+/* ===== 🏆 Torneos Online ↔ motor de partido real (evento tournament-match-start) ===== */
+(function(){
+ let TM=null;
+ const PAL=[['#ff5d5d','#ffffff'],['#3b9cff','#ffffff'],['#22c55e','#ffffff'],['#facc15','#1e2329'],['#a855f7','#ffffff'],['#f97316','#ffffff'],['#14b8a6','#ffffff'],['#ec4899','#ffffff']];
+ const hs=t=>{let h=7;for(const c of String(t))h=(h*31+c.charCodeAt(0))>>>0;return h%PAL.length};
+ const $$=id=>document.getElementById(id);
+ function colors(a,b){let i=hs(a),j=hs(b);if(i===j)j=(j+3)%PAL.length;
+  return{red:{n:2,c1:PAL[i][0],c2:PAL[i][1],st:'v1'},blue:{n:2,c1:PAL[j][0],c2:PAL[j][1],st:'v1'}}}
+ function addBots(team,total,leadName){
+  let have=G.players.filter(p=>p.team===team).length,first=!!leadName;
+  while(have<total){const n=botSeq++,b=mk(first?leadName:'Bot '+n,String(n%99||1),team,true);first=false;
+   if(typeof placeFree==='function')placeFree(b);G.players.push(b);have++}}
+ function startMatch(d,side){
+  const real=d.gameMode==='realista',A=(d.a&&d.a.name)||'Local',B=(d.b&&d.b.name)||'Visitante';
+  enter({id:Date.now(),name:'Torneo: '+A+' vs '+B,size:real?'realista':'mediana',mode:real?'realista':'clasico',owner:user.nick,test:false},true);
+  G.duration=Math.max(60,(+d.duration||5)*60);G.goalLimit=0;G.uni=colors(A,B);
+  me.team=side;me.name=side==='red'?A:B;
+  const opp=side==='red'?'blue':'red',rival=side==='red'?B:A,tot=real?11:1;
+  addBots(opp,tot,rival);if(real)addBots(side,tot);
+  uniqueBotNums();assignRoles();restart();
+  TM={id:d.matchId,ko:!!d.knockout,side,done:false,res:null,base:G.duration};
+  showEv('🏆 '+A+' vs '+B,2800);hud()}
+ window.addEventListener('tournament-match-start',function(e){
+  try{
+   const d=e&&e.detail;if(!d||TM||typeof enter!=='function')return;
+   /* el motor local solo puede jugarlo quien administra el torneo; el resto se simula en el cuadro */
+   const side=d.a&&d.a.id==='host'?'red':d.b&&d.b.id==='host'?'blue':null;if(!side)return;
+   e.preventDefault();startMatch(d,side)
+  }catch(err){console.warn('[TORNEO]',err);TM=null}
+ },true);
+ /* Empate en tiempo reglamentario */
+ const _sv=startVote;
+ startVote=function(){
+  if(!TM||TM.done)return _sv.apply(this,arguments);
+  if(!TM.ko)return end('🤝 ¡PARTIDO FINALIZADO EN EMPATE!');
+  const tb=window._tournamentTiebreaker==='penalties_only'?'penalties_only':'extra_penalties';
+  if(tb==='penalties_only'||G.cET)return startPens(); /* directo a penales (o tras el tiempo extra) */
+  G.cET=true;G.addedDone=true;G.dangerT=0;G.dangerWarned=false;G.duration=G.clock+Math.max(60,Math.round(TM.base*0.4));G.gp=2;
+  showEv('⏱️ ¡TIEMPO EXTRA!',2800);hud()};
+ /* Fin del partido: se guarda el resultado */
+ const _end=end;
+ end=function(){
+  const r=_end.apply(this,arguments);
+  if(TM&&!TM.done&&G&&G.over){
+   const x={a:G.score.red,b:G.score.blue,et:!!G.cET};
+   if(G.pen&&!G.pen.single&&G.pen.res){const c=t=>G.pen.res[t].filter(v=>v==='g').length;x.pa=c('red');x.pb=c('blue')}
+   TM.res=x;TM.done=true}
+  return r};
+ /* En vez del reinicio automático: se informa el resultado y se vuelve al cuadro */
+ const _rs=restart;
+ restart=function(){if(TM&&TM.done){finish();return}return _rs.apply(this,arguments)};
+ function finish(){
+  const m=TM;TM=null;if(!m)return;
+  try{$$('menu').classList.add('hidden');$$('vote').classList.add('hidden');$$('penbar').classList.add('hidden');$$('sb').classList.remove('hidden');$$('sb').appendChild($$('mute'))}catch(e){}
+  try{netLeave()}catch(e){}
+  try{renderRooms()}catch(e){}
+  show('screen-lobby');
+  const tab=$$('tabTorneos');if(tab)tab.click();
+  try{window.OnlineTournaments?.reportResult(m.id,m.res)}catch(e){console.warn('[TORNEO]',e)}}
+ /* Si el admin abandona la cancha a mitad de partido, se cancela sin informar resultado */
+ setInterval(()=>{if(TM&&!TM.done&&!inGame)TM=null},600);
+})();
+</script>
+<script src="OnlineTournaments.js"></script></body>
 </html>
