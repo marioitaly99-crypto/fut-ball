@@ -113,8 +113,6 @@ const CSS = `
 #ot-chat *{box-sizing:border-box}
 #ot-chat .oc-panel{display:none;flex-direction:column;gap:6px;height:min(50vh,340px);padding:8px;background:#262c34;border:2.5px solid #0a1f3d;border-top:0}
 #ot-chat.open .oc-panel{display:flex}
-#ot-chat .oc-inv{display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;background:#161a1f;border:2px dashed #ffb020}
-#ot-chat .oc-room{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:800;font-size:.82rem}
 #ot-chat .oc-msgs{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:3px;padding:6px;border-radius:10px;background:#161a1f;font-size:.85rem;word-break:break-word}
 #ot-chat .oc-m{padding:2px 4px;border-radius:8px}
 #ot-chat .oc-m.me b{color:#38bdf8}
@@ -122,6 +120,8 @@ const CSS = `
 #ot-chat .oc-t{color:#7c8794;font-size:.7rem;margin-right:5px}
 #ot-chat .oc-empty{color:#7c8794;text-align:center;padding:10px;font-weight:700}
 #ot-chat .oc-quick{display:flex;gap:6px;flex-wrap:wrap}
+#ot-chat .oc-q.inv{color:#3a2300;background:linear-gradient(180deg,#ffe27a 0%,#ffb020 100%)}
+#ot-chat .oc-m.bot b{color:#ffe27a}
 #ot-chat .oc-q{cursor:pointer;padding:4px 10px;font-size:.75rem;font-weight:800;color:#cfe8ff;background:#1e2329;border:2px solid #0a1f3d;border-radius:999px}
 #ot-chat .oc-row{display:flex;gap:6px}
 #ot-chat #oc-in{flex:1;min-width:0;padding:8px 10px;font-size:16px;border-radius:10px;background:#161a1f;color:#fff;border:2px solid #0a1f3d}
@@ -182,7 +182,6 @@ const CSS = `
 /* 💬 Chat Global embebido en #lobby-chat-slot (SALAS y TORNEOS) */
 #ot-chat.embed{position:static;display:flex;flex-direction:column;flex:1 1 0;min-height:0;width:auto;max-width:none;margin:0;padding:0;z-index:auto}
 #ot-chat.embed .oc-panel{display:flex;flex:1 1 0;min-height:0;height:auto;padding:0;gap:8px;background:transparent;border:0}
-#ot-chat.embed .oc-inv{flex:none;max-height:34%;overflow-y:auto;background:rgba(4,18,48,.55)}
 #ot-chat.embed .oc-msgs{border:2px solid #0a1f3d;border-radius:14px;background:rgba(4,18,48,.55);padding:8px;gap:5px;font-size:.9rem}
 #ot-chat.embed .oc-m{padding:5px 9px;border-radius:12px;background:rgba(255,255,255,.06)}
 #ot-chat.embed .oc-m.me{background:rgba(56,189,248,.18);align-self:flex-end;max-width:92%}
@@ -193,8 +192,34 @@ const CSS = `
 #screen-lobby #ot-chat.embed .oc-btn{padding:4px 12px;font-size:.8rem;border-radius:10px;box-shadow:0 2px 0 #052e16}
 #screen-lobby #ot-chat.embed .oc-btn.gold{background:linear-gradient(180deg,#ffe27a 0%,#ffb020 100%);color:#3a2300;box-shadow:0 2px 0 #7a4a00}
 #screen-lobby #ot-chat.embed .oc-q{padding:4px 10px;font-size:.75rem;font-weight:800;color:#cfe8ff;background:#1e2329;border:2px solid #0a1f3d;border-radius:999px;box-shadow:none}
+#screen-lobby #ot-chat.embed .oc-q.inv{color:#3a2300;background:linear-gradient(180deg,#ffe27a 0%,#ffb020 100%)}
 #screen-lobby #ot-chat.embed .oc-row{align-items:center}
 #screen-lobby #ot-chat.embed #oc-in{height:34px;box-sizing:border-box}
+/* 📱 Celulares: el lobby online pasa a 1 columna apilada (SALAS, CREAR SALA, UNIRSE y CHAT GLOBAL), cómoda y táctil */
+@media(max-width:900px){
+ #screen-lobby .grid{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;scroll-behavior:smooth}
+ #screen-lobby #lobbySalas{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:none!important;column-gap:0!important;row-gap:46px!important;width:96vw;max-width:100%;min-height:0!important;flex:none;padding-bottom:16px!important}
+ #screen-lobby #lobbySalas>.panel,#screen-lobby #lobbySalas>#lobbyCol2,#screen-lobby #lobby-chat-slot{grid-column:1!important;grid-row:auto!important;min-width:0;align-self:stretch}
+ #screen-lobby #lobbySalas>#lobbyCol2{display:flex;flex-direction:column;gap:46px}
+ #screen-lobby #lobbySalas #roomList{height:auto;min-height:160px;max-height:min(46dvh,360px);-webkit-overflow-scrolling:touch}
+ #screen-lobby #lobbySalas .lfilters{flex-wrap:wrap}
+ #screen-lobby #lobbySalas .lfil,#screen-lobby #lobbySalas .lquick{min-height:44px;font-size:.85rem;padding:8px 12px}
+ #screen-lobby #lobbySalas .room{padding:10px 12px}
+ #screen-lobby #lobbySalas .room button{min-height:40px;padding:6px 18px;font-size:.95rem}
+ #screen-lobby #lobbySalas input:not([type=radio]):not([type=checkbox]),#screen-lobby #lobbySalas select,#screen-lobby #lobbySalas #create,#screen-lobby #lobbySalas #codeGo{min-height:44px;font-size:16px}
+ #screen-lobby #lobby-chat-slot{min-height:min(62dvh,460px)}
+ #screen-lobby #ot-chat.embed .oc-q{min-height:36px;padding:6px 12px;font-size:.82rem}
+ #screen-lobby #ot-chat.embed .oc-btn{min-height:38px;padding:6px 16px;font-size:.9rem}
+ #screen-lobby #ot-chat.embed #oc-in{height:44px;font-size:16px}
+ #screen-lobby #ot-chat.embed .oc-msgs{font-size:1rem;-webkit-overflow-scrolling:touch}
+ #screen-lobby #online-tournaments-root #otList{min-height:160px;max-height:min(46dvh,360px)}
+ #screen-lobby #online-tournaments-root .ot-fil{min-height:44px;font-size:.85rem}
+ #screen-lobby #online-tournaments-root #otList .room{padding:10px 12px}
+ #screen-lobby #online-tournaments-root #otList .room button{min-height:40px;padding:6px 18px;font-size:.95rem}
+ #screen-lobby #online-tournaments-root .ot-col2 input:not([type=radio]):not([type=checkbox]),#screen-lobby #online-tournaments-root .ot-col2 select,#screen-lobby #online-tournaments-root .ot-jrow button{height:44px;font-size:16px}
+ #screen-lobby #online-tournaments-root .ot-col2 .ot-btn.gold{height:48px}
+ #online-tournaments-root .ot-c3{min-height:min(62dvh,460px)}
+}
 @media(max-width:700px){#online-tournaments-root .ot-grid2,#online-tournaments-root .ot-opts{grid-template-columns:1fr}}
 `;
 function injectCss() {
@@ -773,7 +798,8 @@ const CHAT_MAX = 30, CHAT_LEN = 100, CHAT_CD = 2000, CHAT_KEY = 'fut_lobby_chat'
 const QUICK = ['⚽ ¡Armamos sala!', '🏆 ¡Entren al Torneo!', '🎮 1v1 ahora', '👋 Buenas'];
 const LEET = { '@': 'a', '4': 'a', '3': 'e', '1': 'i', '!': 'i', '|': 'i', '0': 'o', '$': 's', '5': 's', 'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u', 'ñ': 'n' };
 const BAD_RE = /\b(?:hijo\s*de\s*put[ao]|hdp|hdmp|put[ao]s?|mierdas?|forr[oa]s?|pij[ao]s?|verga|pendej[oa]s?|idiota|estupid[oa]s?|mogolic[oa]s?|nazi|fuck\w*|shit\w*|bitch\w*|cunt|nigg\w*|fagg?ot|retard\w*)\b/g;
-const chat = { msgs: [], seen: new Set(), open: false, unread: 0, last: 0, lastTxt: '', el: null, bc: null, fb: null, fbTry: 0, t0: Date.now(), invSig: '', ht: null, uid: 'u' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36) };
+const BOT_EVERY = 45000; /* cada cuánto 🤖 FUT-BALL vuelve a anunciar los torneos con cupo */
+const chat = { msgs: [], seen: new Set(), open: false, unread: 0, last: 0, lastTxt: '', el: null, bc: null, fb: null, fbTry: 0, t0: Date.now(), invSig: '', botT: 0, ht: null, uid: 'u' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36) };
 const chatQ = sel => chat.el ? chat.el.querySelector(sel) : null;
 const chatMine = m => m.id.indexOf(chat.uid) === 0;
 function chatClean(t) {
@@ -794,27 +820,35 @@ function chatSan(m) {
 function chatMsgHtml(m) {
   const tm = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), who = (PLAT_ICON[m.plat] || '') + ' ' + esc(m.nick);
   if (m.inv === 'custom') return '<div class="oc-m inv"><span class="oc-t">' + tm + '</span>📢 <b>' + who + '</b> invita al <b>👑 ' + esc(m.tn || 'Torneo') + '</b> (' + m.n + '/' + m.mx + ') <button type="button" class="oc-btn" data-oc="joinreg" data-c="' + esc(m.code) + '">Unirse</button></div>';
-  if (m.inv) return '<div class="oc-m inv"><span class="oc-t">' + tm + '</span>📢 <b>' + who + '</b> invita al <b>' + (m.inv === 'classic' ? '🤖 TORNEO FUT BALL · Clásico' : '🤖 TORNEO FUT BALL · Realista') + '</b> (' + m.n + '/12) <button type="button" class="oc-btn" data-oc="join" data-k="' + m.inv + '">Unirse</button></div>';
+  if (m.inv) return '<div class="oc-m inv bot"><span class="oc-t">' + tm + '</span><b>🤖 FUT-BALL:</b> <i>TORNEO FUT-BALL · ' + (m.inv === 'classic' ? 'Clásico' : 'Realista') + ' (' + m.n + '/12 jugadores)</i> <button type="button" class="oc-btn" data-oc="join" data-k="' + m.inv + '">UNITE!</button></div>';
   return '<div class="oc-m' + (chatMine(m) ? ' me' : '') + '"><span class="oc-t">' + tm + '</span><b>' + who + ':</b> ' + esc(m.txt) + '</div>';
 }
 function chatRender() {
   if (!chat.el) return;
   const box = chatQ('.oc-msgs');
-  if (box) { box.innerHTML = chat.msgs.length ? chat.msgs.map(chatMsgHtml).join('') : '<div class="oc-empty">Todavía no hay mensajes. ¡Escribí el primero! 👋</div>'; box.scrollTop = box.scrollHeight; }
+  if (box) { const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60, st = box.scrollTop; box.innerHTML = chat.msgs.length ? chat.msgs.map(chatMsgHtml).join('') : '<div class="oc-empty">Todavía no hay mensajes. ¡Escribí el primero! 👋</div>'; box.scrollTop = stick ? box.scrollHeight : st; }
 }
+/* 🤖 FUT-BALL anuncia en el historial (mensajes locales del sistema) los Torneos Automáticos con cupo: al abrir el chat y cada BOT_EVERY ms */
 function chatInv() {
-  const el = chatQ('.oc-inv'); if (!el) return;
-  const inRoom = k => !!T && T.mode === 'auto' && T.phase === 'lobby' && T.kind === k;
-  let html = ['classic', 'realistic'].map(k => '<div class="oc-room"><span>🤖 FUT BALL · ' + (k === 'classic' ? 'Clásico' : 'Realista') + ' (' + (inRoom(k) ? humans().length : 0) + '/12)</span><button type="button" class="oc-btn" data-oc="join" data-k="' + k + '">' + (inRoom(k) ? '✅ Dentro' : 'Unirse') + '</button></div>').join('');
-  reg.items().filter(e => !e.priv).slice(0, 3).forEach(e => { html += '<div class="oc-room"><span>👑 ' + esc(e.name) + ' (' + e.n + '/' + e.max + ')</span><button type="button" class="oc-btn" data-oc="joinreg" data-c="' + esc(e.code) + '">' + (T && T.code === e.code ? '✅ Dentro' : 'Unirse') + '</button></div>'; });
-  html += '<button type="button" class="oc-btn gold" data-oc="invite">📢 Invitar al torneo</button>';
-  if (html !== chat.invSig) { chat.invSig = html; el.innerHTML = html; }
+  if (!chat.el || Date.now() - chat.botT < BOT_EVERY) return;
+  chat.botT = Date.now();
+  const now = Date.now();
+  ['classic', 'realistic'].forEach((k, i) => {
+    const n = !!T && T.mode === 'auto' && T.phase === 'lobby' && T.kind === k ? humans().length : 0;
+    if (n >= 12) return;
+    chat.msgs = chat.msgs.filter(x => !(x.bot && x.inv === k));
+    const m = { id: 'bot-' + k + '-' + now.toString(36), nick: 'FUT-BALL', plat: 'pc', ts: now + i, txt: '📢 torneo', inv: k, n, mx: 12, code: '', tn: '', bot: true };
+    chat.seen.add(m.id); chat.msgs.push(m);
+  });
+  chat.msgs.sort((x, y) => x.ts - y.ts);
+  if (chat.msgs.length > CHAT_MAX) chat.msgs = chat.msgs.slice(-CHAT_MAX);
+  chatRender();
 }
 function chatHint(t) {
   const h = chatQ('.oc-hint'); if (!h) return;
   h.textContent = t; clearTimeout(chat.ht); chat.ht = setTimeout(() => { h.textContent = ''; }, 2500);
 }
-function chatSave() { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs)); } catch (e) {} }
+function chatSave() { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.msgs.filter(x => !x.bot))); } catch (e) {} }
 function chatAdd(m) {
   if (!m || chat.seen.has(m.id)) return false;
   chat.seen.add(m.id); chat.msgs.push(m); chat.msgs.sort((a, b) => a.ts - b.ts);
@@ -854,7 +888,7 @@ function chatSendInput() {
 function chatSetOpen() { /* el chat está siempre abierto dentro de #lobby-chat-slot (sin barra colapsable) */
   chat.open = true;
   if (chat.el) chat.el.classList.add('open');
-  if (chat.open) { chat.unread = 0; chat.invSig = ''; chatInv(); }
+  if (chat.open) { chat.unread = 0; chat.botT = 0; chatInv(); }
   chatRender();
 }
 function chatInvite() {
@@ -866,7 +900,7 @@ function chatInvite() {
   }
   const inAuto = !!T && T.mode === 'auto' && T.phase === 'lobby', k = inAuto ? T.kind : 'classic';
   if (!inAuto && !joinAuto(k)) return;
-  chatSend('', k); goTorneos(); chatInv();
+  chatSend('', k, { n: Math.max(1, T ? humans().length : 1) }); goTorneos();
 }
 function chatClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-oc]') : null; if (!el) return;
@@ -882,9 +916,9 @@ function chatBuild() {
   const slot = $('lobby-chat-slot'); if (!slot) return;
   const d = D.createElement('div'); d.id = 'ot-chat'; d.className = 'embed open show';
   d.innerHTML =
-    '<div class="oc-panel"><div class="oc-inv"></div><div class="oc-msgs"></div><div class="oc-quick">' +
+    '<div class="oc-panel"><div class="oc-msgs"></div><div class="oc-quick">' +
     QUICK.map((q, i) => '<button type="button" class="oc-q" data-oc="quick" data-i="' + i + '">' + esc(q) + '</button>').join('') +
-    '</div><div class="oc-row"><input id="oc-in" maxlength="' + CHAT_LEN + '" placeholder="Escribí un mensaje…" autocomplete="off"><button type="button" class="oc-btn" data-oc="send">Enviar</button></div><div class="oc-hint"></div></div>';
+    '<button type="button" class="oc-q inv" data-oc="invite">📢 Invitar al torneo</button></div><div class="oc-row"><input id="oc-in" maxlength="' + CHAT_LEN + '" placeholder="Escribí un mensaje…" autocomplete="off"><button type="button" class="oc-btn" data-oc="send">Enviar</button></div><div class="oc-hint"></div></div>';
   d.addEventListener('click', chatClick);
   d.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'oc-in') { e.preventDefault(); chatSendInput(); } });
   slot.appendChild(d); chat.open = true;
@@ -1048,8 +1082,25 @@ function initTabs() {
   setInterval(() => applyTabs(), 600);
   applyTabs();
 }
+/* ---------- 📲 Crear Acceso Directo: del lobby Online a la portada, a la izquierda de "Cómo jugar" ---------- */
+function movePwaBtn() {
+  const btn = $('pwaLobby'), help = $('homeHelp'); if (!btn || !help || !help.parentNode) return false;
+  if (!$('ot-pwa-style')) {
+    const st = D.createElement('style'); st.id = 'ot-pwa-style';
+    st.textContent = '#screen-home #homeTopRight{position:absolute;z-index:3;top:calc(env(safe-area-inset-top,0px) + 14px);right:calc(env(safe-area-inset-right,0px) + 16px);display:flex;align-items:center;gap:10px}\n' +
+      '#screen-home #homeTopRight #homeHelp{position:static;top:auto;right:auto}\n' +
+      '#screen-home #homeTopRight #pwaLobby{position:static;top:auto;right:auto;align-items:center;gap:8px;padding:7px 18px;font-size:clamp(.78rem,2.4vh,1rem);font-weight:800;border-radius:999px;background:rgba(18,48,40,.88);color:#fff;border:none;box-shadow:0 3px 8px rgba(0,0,0,.3);white-space:nowrap}\n' +
+      '#screen-home #homeTopRight #pwaLobby:hover,#screen-home #homeTopRight #pwaLobby:focus-visible{filter:brightness(1.2);outline:none}';
+    D.head.appendChild(st);
+  }
+  let box = $('homeTopRight');
+  if (!box) { box = D.createElement('div'); box.id = 'homeTopRight'; help.parentNode.insertBefore(box, help); box.appendChild(help); }
+  if (btn.parentNode !== box || btn.nextSibling !== help) box.insertBefore(btn, help); /* el nodo se mueve: conserva su evento de clic */
+  return true;
+}
 function init() {
   injectCss(); initTabs(); chatInit(); regInit();
+  if (!movePwaBtn()) { let n = 0; const iv = setInterval(() => { if (movePwaBtn() || ++n > 20) clearInterval(iv); }, 500); }
   D.addEventListener('online-lobby-tab', e => {
     const d = (e && e.detail) || {};
     tabHint = d.tab === 'torneos' ? 'torneos' : 'salas';
