@@ -1,66 +1,42 @@
 /* =========================================================================
-   TrailerDirector.js  -  Modo Tráiler Automático para FUT-BALL
+   TrailerDirector.js  -  Modo Tráiler Automático para FUT-BALL (36 s)
    Atajo: F8  |  API: window.startFutBallTrailer()
-   - Grabador MP4 (MediaRecorder + getDisplayMedia)
-   - Placas cartoon vector sincronizadas + navegación automática del juego
-   - Escenas modulares en el array SCENES (exportado en window.FutBallTrailer)
+   Controla el juego con los IDs y funciones reales de index.html:
+   show, enter, toggleMenu, uniUI, stadUI, powerStart, keys, G, me ...
    ========================================================================= */
 (function () {
   'use strict';
   if (window.__futBallTrailerLoaded) return;
   window.__futBallTrailerLoaded = true;
 
-  /* ------------------------------------------------------------------ */
-  /*  CONFIG (se puede sobrescribir con window.FUTBALL_TRAILER_CONFIG)   */
-  /* ------------------------------------------------------------------ */
-  const CONFIG = Object.assign({
+  const CONFIG = {
     fileName: 'futball-trailer',
     buttonText: '🔴 Grabar Tráiler MP4',
     hotkey: 'F8',
     videoBitsPerSecond: 8000000,
     startDelayMs: 800,
-    tailMs: 500,
-    careerBtn: /modo\s+carrera/i,
-    backBtn: /^\s*[←‹«]?\s*(volver|inicio|atr[aá]s|men[uú])/i,
-    shirtBtn: /camiseta|uniforme|editor/i,
-    stadiumBtn: /cancha|estadio/i,
-    careerRoot: '#career-screen, #career-hub-screen, [id*="career" i]',
-    blockedClick: /comenzar|iniciar|empezar|jugar|confirmar|continuar|simular|borrar|eliminar|salir|reiniciar/i,
-    crestMinPx: 22,
-    crestMaxPx: 150,
-    leagues: [
-      { name: 'Liga Profesional Argentina', match: /liga\s+profesional/i },
-      { name: 'Primera Nacional', match: /primera\s+nacional/i },
-      { name: 'Liga AUF Uruguaya', match: /liga\s+auf|auf\s+uruguaya|uruguay/i }
-    ],
-    modes: {
-      clasico: /cl[aá]sico/i,
-      realista: /realista/i,
-      superpoderes: /superpoder/i
-    },
-    playBtn: /jugar|juego\s+r[aá]pido|amistoso|partido/i,
-    startMatchBtn: /jugar|empezar|comenzar|iniciar|start/i,
-    exitBtn: /salir|abandonar|men[uú]\s+principal|volver\s+al\s+men[uú]/i,
-    confirmBtn: /^\s*(s[ií]|confirmar|aceptar|ok|salir)\s*[!.]?\s*$/i,
-    closeBtn: /^\s*[✕✖×]\s*$|^\s*(cerrar|listo|volver)\b/i,
-    powerBtn: /poder|habilidad|superpoder/i,
-    powerKeys: ['q', 'e', 'r'],
-    onlineBtn: /online/i,
-    lobbyCols: [/salas/i, /torneos/i, /chat\s+global|chat/i]
-  }, window.FUTBALL_TRAILER_CONFIG || {});
+    tailMs: 300,
+    nick: 'FUT-BALL'
+  };
 
-  function hooks() { return window.FUTBALL_TRAILER_HOOKS || {}; }
-
-  /* ------------------------------------------------------------------ */
-  /*  Utilidades                                                         */
-  /* ------------------------------------------------------------------ */
   const ABORT = { aborted: true };
   const state = { running: false, abort: false, recorder: null, stream: null, t0: 0 };
-  const ui = { root: null, btn: null, dim: null, plaque: null, cursor: null, barTop: null, barBottom: null, toast: null };
+  const ui = { root: null, btn: null, plaque: null, cursor: null, toast: null };
 
+  const byId = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
   const rand = (a, b) => a + Math.random() * (b - a);
-  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const shuffle = (arr) => arr.slice().sort(() => Math.random() - 0.5);
+
+  function hslToHex(h, s, l) {
+    s /= 100; l /= 100;
+    const k = (n) => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    const x = (v) => Math.round(255 * v).toString(16).padStart(2, '0');
+    return '#' + x(f(0)) + x(f(8)) + x(f(4));
+  }
+  const randHex = () => hslToHex(Math.floor(rand(0, 360)), Math.floor(rand(65, 95)), Math.floor(rand(35, 55)));
 
   async function waitUntil(ts) {
     for (;;) {
@@ -71,92 +47,57 @@
     }
   }
 
-  function isVisible(el) {
-    if (!el || !el.getBoundingClientRect) return false;
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) return false;
-    if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth) return false;
-    const cs = getComputedStyle(el);
-    return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0.05;
-  }
-
-  function inUI(el) {
-    return !!(ui.root && ui.root.contains(el));
-  }
-
-  function visibleAll(sel, root) {
-    return Array.prototype.slice.call((root || document).querySelectorAll(sel))
-      .filter((el) => !inUI(el) && isVisible(el));
-  }
-
-  const TEXT_SEL = 'button,a,[role="button"],[onclick],label,li,span,div,h1,h2,h3,p,[class*="btn"],[class*="tab"],[class*="card"]';
-
-  function findByText(re, root) {
-    const nodes = (root || document).querySelectorAll(TEXT_SEL);
-    let best = null;
-    let bestLen = Infinity;
-    for (let i = 0; i < nodes.length; i++) {
-      const el = nodes[i];
-      if (inUI(el) || !isVisible(el)) continue;
-      const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!t || t.length > 140) continue;
-      re.lastIndex = 0;
-      if (!re.test(t)) continue;
-      if (t.length < bestLen) { best = el; bestLen = t.length; }
-    }
-    return best;
-  }
-
-  function hslToHex(h, s, l) {
-    s /= 100; l /= 100;
-    const k = (n) => (n + h / 30) % 12;
-    const a = s * Math.min(l, 1 - l);
-    const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-    const x = (v) => Math.round(255 * v).toString(16).padStart(2, '0');
-    return '#' + x(f(0)) + x(f(8)) + x(f(4));
-  }
-
-  /* Teclado simulado para el movimiento automático en cancha */
-  const KEYMAP = {
-    ArrowUp: { code: 'ArrowUp', kc: 38 }, ArrowDown: { code: 'ArrowDown', kc: 40 },
-    ArrowLeft: { code: 'ArrowLeft', kc: 37 }, ArrowRight: { code: 'ArrowRight', kc: 39 },
-    Escape: { code: 'Escape', kc: 27 }, ' ': { code: 'Space', kc: 32 }, Shift: { code: 'ShiftLeft', kc: 16 }
-  };
-  const DIRS = [
-    ['ArrowRight', 'd'], ['ArrowLeft', 'a'], ['ArrowUp', 'w'], ['ArrowDown', 's'],
-    ['ArrowRight', 'd', 'ArrowUp', 'w'], ['ArrowLeft', 'a', 'ArrowDown', 's'],
-    ['ArrowRight', 'd', 'ArrowDown', 's'], ['ArrowLeft', 'a', 'ArrowUp', 'w']
-  ];
-
-  function keyInfo(k) {
-    if (KEYMAP[k]) return KEYMAP[k];
-    const u = String(k).toUpperCase();
-    return { code: 'Key' + u, kc: u.charCodeAt(0) };
-  }
-
-  function gameCanvas() {
-    let best = null;
-    let area = 0;
-    visibleAll('canvas').forEach((c) => {
-      const r = c.getBoundingClientRect();
-      const a = r.width * r.height;
-      if (a > area) { area = a; best = c; }
-    });
-    return best && area > window.innerWidth * window.innerHeight * 0.4 ? best : null;
-  }
-
-  function sendKey(type, k) {
-    const info = keyInfo(k);
-    const ev = new KeyboardEvent(type, { key: k, code: info.code, bubbles: true, cancelable: true, view: window });
-    try {
-      Object.defineProperty(ev, 'keyCode', { get: () => info.kc });
-      Object.defineProperty(ev, 'which', { get: () => info.kc });
-    } catch (e) { /* noop */ }
-    (gameCanvas() || document.body).dispatchEvent(ev);
+  function fire(elm, type) {
+    elm.dispatchEvent(new Event(type, { bubbles: true }));
   }
 
   /* ------------------------------------------------------------------ */
-  /*  Estilos + UI (placas cartoon vector, barras, cursor, botón)        */
+  /*  Acceso a las variables/funciones globales reales del juego         */
+  /* ------------------------------------------------------------------ */
+  const gGame = () => { try { return G; } catch (e) { return null; } };
+  const gMe = () => { try { return me; } catch (e) { return null; } };
+  const gKeys = () => { try { return keys; } catch (e) { return null; } };
+
+  function releaseKeys() {
+    const k = gKeys();
+    if (k) { k.up = 0; k.down = 0; k.left = 0; k.right = 0; k.kick = 0; }
+  }
+
+  /* Vuelve a la portada (#screen-home) cerrando menú y partida si hay */
+  function toHome() {
+    releaseKeys();
+    try { if (menuOpen) toggleMenu(false); } catch (e) { /* noop */ }
+    try { if (inGame) byId('mLeave').click(); } catch (e) { /* noop */ }
+    try { show('screen-home'); } catch (e) {
+      const b = byId('backLobby') || byId('backCareer');
+      if (b) b.click();
+    }
+  }
+
+  /* Partida real en la sala de prueba (con bots) usando enter() del juego */
+  function startMatch(mode) {
+    try { if (menuOpen) toggleMenu(false); } catch (e) { /* noop */ }
+    const nick = byId('nick');
+    if (nick && !nick.value.trim()) nick.value = CONFIG.nick;
+    try {
+      user.nick = user.nick || CONFIG.nick;
+      user.num = user.num || '10';
+    } catch (e) { /* noop */ }
+    let base = null;
+    try { base = rooms.find((x) => x.test); } catch (e) { /* noop */ }
+    base = base || { id: 1, name: 'SALA DE PRUEBA', max: 12, priv: false, pass: '', n: 0, owner: 'Sistema', test: true };
+    const r = Object.assign({}, base, {
+      name: 'TRÁILER',
+      mode: mode,
+      size: mode === 'realista' ? 'realista' : 'mediana',
+      test: true,
+      mine: true
+    });
+    enter(r, true);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /*  UI: estilos, placa cartoon arriba, cursor, botón y aviso           */
   /* ------------------------------------------------------------------ */
   function injectStyles() {
     if (document.getElementById('ftd-style')) return;
@@ -165,60 +106,39 @@
     st.textContent = [
       '#ftd-root{position:fixed;inset:0;z-index:2147483647;pointer-events:none;font-family:"Impact","Arial Black","Segoe UI",sans-serif}',
       '#ftd-root *{box-sizing:border-box}',
-      '.ftd-bar{position:absolute;left:0;right:0;height:0;background:#000;transition:height .5s ease}',
-      '.ftd-bar.top{top:0}.ftd-bar.bottom{bottom:0}',
-      '#ftd-root.ftd-cine .ftd-bar{height:6vh}',
       '.ftd-btn{position:absolute;right:14px;bottom:14px;pointer-events:auto;cursor:pointer;display:none;',
       'font:700 13px/1 "Segoe UI",Arial,sans-serif;color:#fff;background:rgba(20,24,30,.78);',
       'border:2px solid #111;border-radius:999px;padding:9px 14px;box-shadow:0 3px 0 #000;opacity:.85;transition:opacity .2s,transform .2s}',
       '.ftd-btn:hover{opacity:1;transform:translateY(-1px)}',
       '.ftd-toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);display:none;max-width:86vw;',
       'font:700 13px/1.3 "Segoe UI",Arial,sans-serif;color:#fff;background:rgba(20,24,30,.9);border:2px solid #111;border-radius:12px;padding:8px 14px;text-align:center}',
-      '.ftd-plaque{position:absolute;left:50%;top:15%;transform:translate(-50%,-50%) scale(0);opacity:0;',
-      'max-width:92vw;text-align:center;padding:14px 34px 12px;border:6px solid #111;border-radius:22px;',
+      '.ftd-plaque{position:absolute;left:50%;top:11%;transform:translate(-50%,-50%) scale(0);opacity:0;max-width:92vw;',
+      'text-align:center;padding:12px 30px 10px;border:6px solid #111;border-radius:20px;',
       'background:linear-gradient(180deg,var(--ftd-c1,#ffd84a) 0%,var(--ftd-c1,#ffd84a) 55%,var(--ftd-c2,#ff9f1a) 100%);',
-      'box-shadow:0 8px 0 #111,0 0 0 4px #fff,0 18px 30px rgba(0,0,0,.45);}',
-      '.ftd-plaque .ftd-txt{display:block;font-size:clamp(20px,4.2vw,50px);line-height:1.1;letter-spacing:1px;color:#fff;',
-      '-webkit-text-stroke:3px #111;paint-order:stroke fill;text-shadow:0 4px 0 #111}',
-      '.ftd-plaque svg{position:absolute;width:38px;height:38px;filter:drop-shadow(0 3px 0 #111)}',
-      '.ftd-plaque svg.s1{left:-22px;top:-22px;transform:rotate(-18deg)}',
-      '.ftd-plaque svg.s2{right:-20px;bottom:-20px;transform:rotate(16deg);width:32px;height:32px}',
-      '.ftd-plaque.ftd-show{animation:ftdPop .55s cubic-bezier(.2,1.6,.4,1) forwards}',
-      '.ftd-plaque.ftd-hide{animation:ftdOut .35s ease-in forwards}',
-      '@keyframes ftdPop{0%{transform:translate(-50%,-50%) scale(0) rotate(-12deg);opacity:0}',
-      '60%{transform:translate(-50%,-50%) scale(1.12) rotate(2deg);opacity:1}',
-      '100%{transform:translate(-50%,-50%) scale(1) rotate(-1.5deg);opacity:1}}',
-      '@keyframes ftdOut{0%{transform:translate(-50%,-50%) scale(1) rotate(-1.5deg);opacity:1}',
-      '100%{transform:translate(-50%,-80%) scale(.7) rotate(6deg);opacity:0}}',
-      '.ftd-cursor{position:absolute;left:0;top:0;width:34px;height:34px;opacity:0;transition:transform .38s cubic-bezier(.3,.8,.3,1),opacity .2s;',
-      'filter:drop-shadow(0 3px 0 rgba(0,0,0,.5))}',
+      'box-shadow:0 7px 0 #111,0 0 0 4px #fff,0 16px 28px rgba(0,0,0,.45)}',
+      '.ftd-plaque .ftd-txt{display:block;font-size:clamp(18px,3.6vw,42px);line-height:1.1;letter-spacing:1px;color:#fff;',
+      '-webkit-text-stroke:3px #111;paint-order:stroke fill;text-shadow:0 4px 0 #111;white-space:nowrap}',
+      '.ftd-plaque.ftd-show{animation:ftdPop .5s cubic-bezier(.2,1.6,.4,1) forwards}',
+      '.ftd-plaque.ftd-hide{animation:ftdOut .3s ease-in forwards}',
+      '@keyframes ftdPop{0%{transform:translate(-50%,-50%) scale(0) rotate(-10deg);opacity:0}',
+      '60%{transform:translate(-50%,-50%) scale(1.1) rotate(2deg);opacity:1}',
+      '100%{transform:translate(-50%,-50%) scale(1) rotate(-1deg);opacity:1}}',
+      '@keyframes ftdOut{0%{transform:translate(-50%,-50%) scale(1) rotate(-1deg);opacity:1}',
+      '100%{transform:translate(-50%,-85%) scale(.75) rotate(5deg);opacity:0}}',
+      '.ftd-cursor{position:absolute;left:0;top:0;width:34px;height:34px;opacity:0;',
+      'transition:transform .35s cubic-bezier(.3,.8,.3,1),opacity .2s;filter:drop-shadow(0 3px 0 rgba(0,0,0,.5))}',
       '.ftd-ripple{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border:4px solid #fff;border-radius:50%;',
       'box-shadow:0 0 0 2px #111;animation:ftdRip .5s ease-out forwards}',
-      '@keyframes ftdRip{0%{transform:scale(.4);opacity:1}100%{transform:scale(3.2);opacity:0}}',
-      '.ftd-dim{position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,rgba(0,0,0,.45),rgba(0,0,0,.82));opacity:0;transition:opacity .5s}',
-      '.ftd-dim.on{opacity:1}',
-      '.ftd-plaque.ftd-center{top:50%}',
-      '.ftd-plaque.ftd-center .ftd-txt{font-size:clamp(24px,5.2vw,64px)}'
+      '@keyframes ftdRip{0%{transform:scale(.4);opacity:1}100%{transform:scale(3.2);opacity:0}}'
     ].join('');
     document.head.appendChild(st);
   }
-
-  const STAR_SVG = '<svg viewBox="0 0 24 24"><path d="M12 1.5l3.1 6.7 7.2.9-5.3 5 1.4 7.2L12 17.7 5.6 21.3 7 14.1 1.7 9.1l7.2-.9z" ' +
-    'fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>';
 
   function buildUI() {
     if (ui.root) return;
     injectStyles();
     const root = document.createElement('div');
     root.id = 'ftd-root';
-
-    ui.barTop = document.createElement('div');
-    ui.barTop.className = 'ftd-bar top';
-    ui.barBottom = document.createElement('div');
-    ui.barBottom.className = 'ftd-bar bottom';
-
-    ui.dim = document.createElement('div');
-    ui.dim.className = 'ftd-dim';
 
     ui.plaque = document.createElement('div');
     ui.plaque.className = 'ftd-plaque';
@@ -237,9 +157,6 @@
     ui.toast = document.createElement('div');
     ui.toast.className = 'ftd-toast';
 
-    root.appendChild(ui.barTop);
-    root.appendChild(ui.barBottom);
-    root.appendChild(ui.dim);
     root.appendChild(ui.plaque);
     root.appendChild(ui.cursor);
     root.appendChild(ui.toast);
@@ -258,12 +175,10 @@
   }
 
   function showPlaque(scene) {
-    ui.plaque.className = 'ftd-plaque' + (scene.position === 'center' ? ' ftd-center' : '');
-    ui.dim.classList.toggle('on', !!scene.dim);
+    ui.plaque.className = 'ftd-plaque';
     ui.plaque.style.setProperty('--ftd-c1', (scene.colors && scene.colors[0]) || '#ffd84a');
     ui.plaque.style.setProperty('--ftd-c2', (scene.colors && scene.colors[1]) || '#ff9f1a');
-    ui.plaque.innerHTML = STAR_SVG.replace('<svg', '<svg class="s1"') + STAR_SVG.replace('<svg', '<svg class="s2"') +
-      '<span class="ftd-txt"></span>';
+    ui.plaque.innerHTML = '<span class="ftd-txt"></span>';
     ui.plaque.querySelector('.ftd-txt').textContent = scene.title;
     void ui.plaque.offsetWidth;
     ui.plaque.classList.add('ftd-show');
@@ -273,16 +188,15 @@
     if (!ui.plaque) return;
     ui.plaque.classList.remove('ftd-show');
     ui.plaque.classList.add('ftd-hide');
-    if (ui.dim) ui.dim.classList.remove('on');
   }
 
   /* ------------------------------------------------------------------ */
-  /*  Cursor falso + clic                                                */
+  /*  Cursor visual (solo decorativo: las acciones son llamadas reales)  */
   /* ------------------------------------------------------------------ */
   async function moveCursor(x, y, ms) {
     ui.cursor.style.opacity = '1';
     ui.cursor.style.transform = 'translate(' + Math.round(x - 6) + 'px,' + Math.round(y - 3) + 'px)';
-    await sleep(ms || 400);
+    await sleep(ms || 350);
   }
 
   function ripple(x, y) {
@@ -294,23 +208,13 @@
     setTimeout(() => { if (r.parentNode) r.parentNode.removeChild(r); }, 600);
   }
 
-  function fireClick(el, x, y) {
-    const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
-    try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) { /* sin PointerEvent */ }
-    el.dispatchEvent(new MouseEvent('mousedown', opts));
-    try { el.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) { /* sin PointerEvent */ }
-    el.dispatchEvent(new MouseEvent('mouseup', opts));
-    el.click();
-  }
-
   /* ------------------------------------------------------------------ */
-  /*  Contexto que reciben las escenas                                   */
+  /*  Contexto de cada escena                                            */
   /* ------------------------------------------------------------------ */
   function makeCtx(scene) {
     const deadline = state.t0 + scene.end * 1000;
     const ctx = {
       scene: scene,
-      config: CONFIG,
       left: () => deadline - performance.now(),
       alive: () => !state.abort && deadline - performance.now() > 0,
       async sleep(ms) {
@@ -318,176 +222,155 @@
         await sleep(Math.min(ms, ctx.left()));
         if (!ctx.alive()) throw ABORT;
       },
-      find: findByText,
-      visibleAll: visibleAll,
-      async click(el, opts) {
-        if (!el || !ctx.alive()) return false;
-        const target = el.closest ? (el.closest('button,a,[role="button"]') || el) : el;
-        let r = target.getBoundingClientRect();
-        if (r.top < 0 || r.bottom > window.innerHeight) {
-          try { target.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (e) { /* noop */ }
-          r = target.getBoundingClientRect();
-        }
-        const x = r.left + r.width / 2;
-        const y = r.top + r.height / 2;
-        await moveCursor(x, y, opts && opts.fast ? 220 : 400);
-        if (!ctx.alive()) throw ABORT;
-        ripple(x, y);
-        fireClick(target, x, y);
+      async point(elm, ms) {
+        if (!elm || !ctx.alive()) return false;
+        const r = elm.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return false;
+        await moveCursor(r.left + r.width / 2, r.top + Math.min(r.height / 2, 90), ms);
         return true;
       },
-      async clickText(re, opts) {
-        const el = findByText(re);
-        if (!el) {
-          if (!(opts && opts.optional)) console.warn('[TrailerDirector] No se encontró:', String(re));
-          return false;
+      async tap(elm, ms) {
+        if (!elm) return false;
+        if (await ctx.point(elm, ms)) {
+          const r = elm.getBoundingClientRect();
+          ripple(r.left + r.width / 2, r.top + r.height / 2);
         }
-        return ctx.click(el, opts);
-      },
-      async point(el) {
-        if (!el || !ctx.alive()) return false;
-        const r = el.getBoundingClientRect();
-        await moveCursor(r.left + r.width / 2, r.top + Math.min(r.height / 2, 90), 450);
+        elm.click();
         return true;
-      },
-      async goHome() {
-        const h = hooks();
-        if (typeof h.goHome === 'function') { await h.goHome(ctx); return; }
-        const fast = { optional: true, fast: true };
-        if (gameCanvas()) {
-          sendKey('keydown', 'Escape');
-          sendKey('keyup', 'Escape');
-          await ctx.sleep(250);
-          await ctx.clickText(CONFIG.exitBtn, fast);
-          await ctx.sleep(200);
-          await ctx.clickText(CONFIG.confirmBtn, fast);
-          await ctx.sleep(200);
-        }
-        for (let i = 0; i < 3; i++) {
-          const el = findByText(CONFIG.backBtn) || findByText(CONFIG.closeBtn);
-          if (!el) break;
-          await ctx.click(el, fast);
-          await ctx.sleep(200);
-        }
-      },
-      async startMode(name, re) {
-        const h = hooks();
-        if (typeof h['start' + name] === 'function') { await h['start' + name](ctx); return; }
-        const fast = { optional: true, fast: true };
-        await ctx.goHome();
-        if (!findByText(re)) {
-          await ctx.clickText(CONFIG.playBtn, fast);
-          await ctx.sleep(250);
-        }
-        await ctx.clickText(re, fast);
-        await ctx.sleep(150);
-        await ctx.clickText(CONFIG.startMatchBtn, fast);
-        await ctx.sleep(300);
-      },
-      async playAuto(ms, o) {
-        o = o || {};
-        const h = hooks();
-        if (typeof h.play === 'function') { await h.play(ctx, o); return; }
-        const held = new Set();
-        const down = (k) => { if (!held.has(k)) { held.add(k); sendKey('keydown', k); } };
-        const up = (k) => { if (held.has(k)) { held.delete(k); sendKey('keyup', k); } };
-        const t0 = performance.now();
-        const total = Math.max(300, Math.min(ms, ctx.left()));
-        let charged = false;
-        let powers = 0;
-        let lastTap = t0;
-        try {
-          while (ctx.alive() && performance.now() - t0 < total) {
-            const el = performance.now() - t0;
-            const dir = pick(DIRS);
-            dir.forEach(down);
-            if (o.charge && !charged && el > total * 0.35) {
-              charged = true;
-              down('x');
-              await ctx.sleep(950);
-              up('x');
-            } else {
-              await ctx.sleep(rand(280, 520));
-              if (performance.now() - lastTap > 700) {
-                lastTap = performance.now();
-                down('x');
-                await ctx.sleep(110);
-                up('x');
-              }
-            }
-            if (o.power && powers < 2 && el > total * (powers ? 0.7 : 0.25)) {
-              powers++;
-              const pb = findByText(CONFIG.powerBtn);
-              if (pb && gameCanvas()) { await ctx.click(pb, { fast: true }); }
-              CONFIG.powerKeys.forEach(down);
-              await ctx.sleep(90);
-              CONFIG.powerKeys.forEach(up);
-            }
-            dir.forEach(up);
-          }
-        } finally {
-          Array.from(held).forEach(up);
-        }
-      },
-      async clickCrests(n) {
-        const rootEl = visibleAll(CONFIG.careerRoot)[0] || document;
-        const imgs = visibleAll('img,canvas,svg image', rootEl).filter((im) => {
-          const r = im.getBoundingClientRect();
-          if (r.width < CONFIG.crestMinPx || r.width > CONFIG.crestMaxPx) return false;
-          if (r.height < CONFIG.crestMinPx || r.height > CONFIG.crestMaxPx) return false;
-          const holder = im.closest('button,a,[role="button"]');
-          if (holder && CONFIG.blockedClick.test((holder.textContent || '').replace(/\s+/g, ' '))) return false;
-          return true;
-        });
-        const chosen = [];
-        const pool = imgs.slice();
-        while (chosen.length < n && pool.length) {
-          chosen.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-        }
-        for (let i = 0; i < chosen.length; i++) {
-          await ctx.click(chosen[i]);
-          await ctx.sleep(180);
-        }
-        return chosen.length;
       }
     };
     return ctx;
   }
 
   /* ------------------------------------------------------------------ */
-  /*  Mutaciones en vivo del Editor de Camisetas / Cancha                */
+  /*  Bloques reutilizables por las escenas                              */
   /* ------------------------------------------------------------------ */
-  const DESIGN_SEL = [
-    '[class*="swatch" i]', '[class*="pattern" i]', '[class*="design" i]', '[class*="estilo" i]',
-    '[class*="franja" i]', '[class*="kit" i]', '[class*="color" i]', '[data-pattern]', '[data-design]', '[data-style]'
-  ].join(',');
 
-  async function mutateEditor(ctx) {
-    const colors = visibleAll('input[type="color"]');
-    if (colors.length) {
-      const inp = pick(colors);
-      inp.value = hslToHex(Math.floor(rand(0, 360)), Math.floor(rand(65, 95)), Math.floor(rand(35, 55)));
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
-      inp.dispatchEvent(new Event('change', { bubbles: true }));
+  /* Selector de país/liga del Modo Carrera (#cPais / #cLiga) + escudos (#cTeams .tm) */
+  async function browseLeague(c, selectId, value, sliceMs) {
+    const end = performance.now() + sliceMs;
+    const sel = byId(selectId);
+    if (sel) {
+      await c.point(sel, 300);
+      sel.value = value;
+      fire(sel, 'input');
+      fire(sel, 'change');
     }
-    const selects = visibleAll('select').filter((s) => s.options && s.options.length > 1);
-    if (selects.length) {
-      const sel = pick(selects);
-      sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
-      sel.dispatchEvent(new Event('input', { bubbles: true }));
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    await c.sleep(250);
+    const crests = shuffle(Array.prototype.slice.call(document.querySelectorAll('#cTeams .tm'))).slice(0, 3);
+    for (let i = 0; i < crests.length; i++) {
+      const rest = end - performance.now();
+      if (rest < 300) break;
+      crests[i].scrollIntoView({ block: 'nearest' });
+      await c.tap(crests[i], Math.min(260, rest / 2));
+      await c.sleep(Math.max(80, (end - performance.now()) / (crests.length - i + 0.5)));
     }
-    const designs = visibleAll(DESIGN_SEL).filter((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 220 || r.height > 220) return false;
-      const t = (el.textContent || '').replace(/\s+/g, ' ');
-      return !CONFIG.blockedClick.test(t);
-    });
-    if (designs.length) await ctx.click(pick(designs));
+    const left = end - performance.now();
+    if (left > 0) await c.sleep(left);
+  }
+
+  /* Edita un control del editor de uniformes (#uni, data-k) del equipo 0=Local, 1=Visitante */
+  async function uniOp(c, team, key, val) {
+    const box = byId('uni') && byId('uni').children[team];
+    const inp = box && box.querySelector('[data-k="' + key + '"]');
+    if (!inp) return;
+    inp.scrollIntoView({ block: 'center' });
+    await c.point(inp, 180);
+    if (key === 'n') inp.value = String(val);
+    else if (key === 'st') inp.selectedIndex = (inp.selectedIndex + 1) % Math.max(1, inp.options.length);
+    else inp.value = randHex();
+    fire(inp, 'input');
+  }
+
+  /* Edita un control del editor de estadio (#stOn, #stSn, #stSc1..3, #stFn, #stFc1..3) */
+  async function stadOp(c, id, val) {
+    const inp = byId(id);
+    if (!inp) return;
+    inp.scrollIntoView({ block: 'center' });
+    await c.point(inp, 180);
+    if (id === 'stOn') {
+      inp.checked = true;
+      fire(inp, 'change');
+      try { stadUI(); } catch (e) { /* noop */ }
+      return;
+    }
+    if (val !== undefined) inp.value = String(val);
+    else inp.value = randHex();
+    fire(inp, 'input');
+    fire(inp, 'change');
+  }
+
+  /* Movimiento + patada automática del jugador (me) sobre la pelota real (G.ball) */
+  async function autoPlay(c, opt) {
+    opt = opt || {};
+    const k = gKeys();
+    if (!k) return;
+    const t0 = performance.now();
+    let chargeAt = 0;
+    let chargedDone = !opt.charge;
+    let slideDone = !opt.slide;
+    let slideUntil = 0;
+    let powered = !opt.power;
+    let lastTap = 0;
+    const steer = (dx, dy) => {
+      k.left = dx < -18 ? 1 : 0;
+      k.right = dx > 18 ? 1 : 0;
+      k.up = dy < -18 ? 1 : 0;
+      k.down = dy > 18 ? 1 : 0;
+    };
+    try {
+      while (c.alive()) {
+        const g = gGame();
+        const m = gMe();
+        if (!g || !m || !g.ball) { await c.sleep(60); continue; }
+        const b = g.ball;
+        const now = performance.now();
+        const goalX = m.team === 'blue' ? 0 : g.w;
+        const goalY = g.h / 2;
+        const near = Math.hypot(b.x - m.x, b.y - m.y) <= m.r + b.r + 26;
+        let tx;
+        let ty;
+        if (near) {
+          tx = goalX; ty = goalY;
+        } else {
+          const a = Math.atan2(goalY - b.y, goalX - b.x);
+          tx = b.x - Math.cos(a) * (m.r + b.r + 4);
+          ty = b.y - Math.sin(a) * (m.r + b.r + 4);
+        }
+        steer(tx - m.x, ty - m.y);
+
+        if (slideUntil && now >= slideUntil) { k.kick = 0; slideUntil = 0; }
+        if (!slideDone && !near && now - t0 > 300) { /* barrida: mantener patear sin la pelota */
+          slideDone = true;
+          k.kick = 1;
+          slideUntil = now + 430;
+        } else if (near && !slideUntil) {
+          if (!chargedDone) { /* disparo cargado (Modo Realista): mantener y soltar */
+            if (!chargeAt) { chargeAt = now; k.kick = 1; }
+            else if (now - chargeAt >= 650) { k.kick = 0; chargedDone = true; }
+          } else if (now - lastTap > 420) {
+            lastTap = now;
+            k.kick = 1;
+            setTimeout(() => { k.kick = 0; }, 110);
+          }
+        } else if (chargeAt && !chargedDone && !near) { /* perdió la pelota: soltar */
+          k.kick = 0;
+          chargedDone = true;
+        }
+
+        if (!powered && now - t0 > 900 && g.super) { /* evento de poder real del Modo Superpoderes */
+          powered = true;
+          try { powerStart(); } catch (e) { /* noop */ }
+        }
+        await c.sleep(55);
+      }
+    } finally {
+      releaseKeys();
+    }
   }
 
   /* ------------------------------------------------------------------ */
-  /*  SCENES: array modular (sumar más escenas en el siguiente paso)     */
+  /*  SCENES: array modular (36 s)                                       */
   /*  { id, start(s), end(s), title, colors:[c1,c2], run(ctx) }          */
   /* ------------------------------------------------------------------ */
   const SCENES = [
@@ -497,129 +380,138 @@
       end: 4,
       title: '🔥 NUEVA ACTUALIZACIÓN DE FUT-BALL 🔥',
       colors: ['#ffd84a', '#ff7a1a'],
-      async run(ctx) {
-        try { window.scrollTo(0, 0); } catch (e) { /* noop */ }
-        await ctx.sleep(ctx.left());
+      async run(c) {
+        toHome();
+        await c.sleep(400);
+        const hover = async (id) => {
+          const b = byId(id);
+          if (!b) return;
+          await c.point(b, 450);
+          b.dispatchEvent(new Event('pointerenter')); /* muestra el texto de #homeInfo */
+          await c.sleep(900);
+          b.dispatchEvent(new Event('pointerleave'));
+        };
+        await hover('homeOnline');
+        await hover('homeCareer');
+        await c.sleep(c.left());
       }
     },
     {
       id: 'ligas',
       start: 4,
-      end: 9,
+      end: 11,
       title: '🇦🇷🇺🇾 3 LIGAS COMPLETAS Y +80 CLUBES',
       colors: ['#7fd6ff', '#2f7bff'],
-      async run(ctx) {
-        await ctx.clickText(ctx.config.careerBtn, { optional: true });
-        await ctx.sleep(450);
-        const leagues = ctx.config.leagues;
-        for (let i = 0; i < leagues.length; i++) {
-          await ctx.clickText(leagues[i].match, { optional: true });
-          await ctx.sleep(200);
-          await ctx.clickCrests(2);
-          await ctx.sleep(150);
-        }
-        await ctx.sleep(ctx.left());
+      async run(c) {
+        await c.tap(byId('homeCareer'), 450); /* abre #career-screen */
+        await c.sleep(400);
+        const pais = byId('cPais');
+        const arId = pais && pais.options.length ? pais.options[0].value : 'AR';
+        const slice = (c.left() - 150) / 3;
+        await browseLeague(c, 'cPais', arId, slice); /* Liga Profesional Argentina */
+        await browseLeague(c, 'cLiga', 'bnacional', slice); /* Primera Nacional */
+        await browseLeague(c, 'cPais', 'UY', slice); /* Liga AUF Uruguaya */
       }
     },
     {
       id: 'editor',
-      start: 9,
-      end: 14,
+      start: 11,
+      end: 17,
       title: '🎨 EDITOR DE CAMISETAS Y ESTADIOS',
       colors: ['#ff8fd0', '#b04dff'],
-      async run(ctx) {
-        // Si quedó abierto el Modo Carrera, intentar volver a la portada
-        for (let i = 0; i < 2; i++) {
-          if (!visibleAll(ctx.config.careerRoot).length) break;
-          if (!(await ctx.clickText(ctx.config.backBtn, { optional: true }))) break;
-          await ctx.sleep(250);
-        }
-        await ctx.clickText(ctx.config.shirtBtn, { optional: true });
-        await ctx.sleep(350);
-        let stadiumOpened = false;
-        while (ctx.alive()) {
-          if (!stadiumOpened && ctx.left() < 2600) {
-            stadiumOpened = true;
-            await ctx.clickText(ctx.config.stadiumBtn, { optional: true });
-            await ctx.sleep(300);
-          }
-          await mutateEditor(ctx);
-          await ctx.sleep(rand(250, 420));
+      async run(c) {
+        const cs = byId('career-screen');
+        if (cs && cs.classList.contains('active')) byId('backCareer').click();
+        startMatch('clasico'); /* el editor vive en el menú de sala (admin) */
+        await c.sleep(300);
+        try { toggleMenu(true); } catch (e) { /* noop */ }
+        await c.sleep(250);
+        const ops = [
+          () => uniOp(c, 0, 'n', 2), () => uniOp(c, 0, 'c1'), () => uniOp(c, 0, 'c2'), () => uniOp(c, 0, 'st'),
+          () => uniOp(c, 1, 'n', 3), () => uniOp(c, 1, 'c1'), () => uniOp(c, 1, 'c2'), () => uniOp(c, 1, 'c3'),
+          () => stadOp(c, 'stOn'), () => stadOp(c, 'stSn', 3), () => stadOp(c, 'stSc1'), () => stadOp(c, 'stSc2'),
+          () => stadOp(c, 'stFn', 2), () => stadOp(c, 'stFc1')
+        ];
+        const slice = Math.max(250, (c.left() - 150) / ops.length);
+        for (let i = 0; i < ops.length; i++) {
+          const t = performance.now();
+          await ops[i]();
+          const rest = slice - (performance.now() - t);
+          if (rest > 0) await c.sleep(rest);
         }
       }
     },
-    /* ---- Escena 4 (14-27 s): los 3 modos de juego en cancha ---- */
     {
       id: 'modo-clasico',
-      start: 14,
-      end: 18,
-      title: '⚽ MODO CLÁSICO · FÚTBOL SIN LÍMITES',
+      start: 17,
+      end: 21,
+      title: '⚽ MODO CLÁSICO · SIN LÍMITES',
       colors: ['#8dff9d', '#18b24b'],
-      async run(ctx) {
-        await ctx.startMode('Clasico', ctx.config.modes.clasico);
-        await ctx.playAuto(ctx.left(), {});
+      async run(c) {
+        startMatch('clasico');
+        await autoPlay(c, {});
       }
     },
     {
       id: 'modo-realista',
-      start: 18,
-      end: 23,
-      title: '🏟️ MODO REALISTA · FALTAS Y DISPARO CARGADO',
+      start: 21,
+      end: 25,
+      title: '🏟️ MODO REALISTA · FALTAS Y TIRO CARGADO',
       colors: ['#ffe27a', '#ff8a1f'],
-      async run(ctx) {
-        await ctx.startMode('Realista', ctx.config.modes.realista);
-        await ctx.playAuto(ctx.left(), { charge: true });
+      async run(c) {
+        startMatch('realista');
+        await autoPlay(c, { slide: true, charge: true });
       }
     },
     {
       id: 'modo-superpoderes',
-      start: 23,
-      end: 27,
-      title: '⚡ MODO SUPERPODERES · HABILIDADES ÉPICAS',
+      start: 25,
+      end: 29,
+      title: '⚡ MODO SUPERPODERES',
       colors: ['#c9a2ff', '#6a2cff'],
-      async run(ctx) {
-        await ctx.startMode('Superpoderes', ctx.config.modes.superpoderes);
-        await ctx.playAuto(ctx.left(), { power: true });
+      async run(c) {
+        startMatch('super');
+        await autoPlay(c, { power: true });
       }
     },
-    /* ---- Escena 5 (27-34 s): Lobby Online con 3 columnas ---- */
     {
       id: 'lobby-online',
-      start: 27,
+      start: 29,
       end: 34,
       title: '🌐 ONLINE CROSSPLAY, TORNEOS Y CHAT',
       colors: ['#8be9ff', '#2f7bff'],
-      async run(ctx) {
-        await ctx.goHome();
-        await ctx.clickText(ctx.config.onlineBtn, { optional: true, fast: true });
-        await ctx.sleep(700);
-        const cols = ctx.config.lobbyCols;
-        for (let i = 0; i < cols.length; i++) {
-          await ctx.point(findByText(cols[i]));
-          await ctx.sleep(700);
-        }
-        await ctx.sleep(ctx.left());
+      async run(c) {
+        const nick = byId('nick');
+        if (nick && !nick.value.trim()) nick.value = CONFIG.nick;
+        try { if (inGame) byId('mLeave').click(); } catch (e) { /* noop */ }
+        byId('enter').click(); /* login → #screen-lobby */
+        await c.sleep(350);
+        await c.tap(byId('tabSalas'), 250);
+        await c.point(document.querySelector('#lobbySalas > .panel'), 400); /* SALAS */
+        await c.sleep(900);
+        await c.tap(byId('tabTorneos'), 350); /* TORNEOS */
+        await c.point(byId('online-tournaments-root'), 350);
+        await c.sleep(1000);
+        await c.tap(byId('tabSalas'), 350);
+        await c.point(byId('lobby-chat-slot'), 400); /* CHAT GLOBAL */
+        await c.sleep(c.left());
       }
     },
-    /* ---- Escena 6 (34-40 s): cartel final; al terminar se detiene y descarga ---- */
     {
-      id: 'cartel-final',
+      id: 'cierre',
       start: 34,
-      end: 40,
-      title: '🏆 JUGÁ GRATIS EN PC Y CELULAR · fut-ball.pages.dev',
+      end: 36,
+      title: '🏆 JUGÁ GRATIS · fut-ball.pages.dev',
       colors: ['#ffe45c', '#ff9b1a'],
-      position: 'center',
-      dim: true,
-      keep: true,
-      async run(ctx) {
-        await ctx.goHome();
-        await ctx.sleep(ctx.left());
+      async run(c) {
+        toHome();
+        await c.sleep(c.left());
       }
     }
   ];
 
   /* ------------------------------------------------------------------ */
-  /*  Director: ejecuta la línea de tiempo                               */
+  /*  Director: línea de tiempo                                          */
   /* ------------------------------------------------------------------ */
   function totalSeconds() {
     return SCENES.reduce((m, s) => Math.max(m, s.end), 0);
@@ -629,7 +521,6 @@
     buildUI();
     const scenes = SCENES.slice().sort((a, b) => a.start - b.start);
     state.t0 = performance.now();
-    ui.root.classList.add('ftd-cine');
     try {
       for (let i = 0; i < scenes.length; i++) {
         const sc = scenes[i];
@@ -637,12 +528,12 @@
         showPlaque(sc);
         const ctx = makeCtx(sc);
         const job = Promise.resolve()
-          .then(() => (typeof sc.run === 'function' ? sc.run(ctx) : null))
+          .then(() => sc.run(ctx))
           .catch((e) => { if (e !== ABORT) console.warn('[TrailerDirector] Error en escena', sc.id, e); });
         const endTs = state.t0 + sc.end * 1000;
         await Promise.race([job, waitUntil(endTs)]);
         await waitUntil(endTs);
-        if (!sc.keep) hidePlaque();
+        hidePlaque();
       }
       await sleep(CONFIG.tailMs);
     } catch (e) {
@@ -650,7 +541,8 @@
     } finally {
       ui.cursor.style.opacity = '0';
       hidePlaque();
-      ui.root.classList.remove('ftd-cine');
+      releaseKeys();
+      toHome();
     }
   }
 
@@ -726,7 +618,7 @@
     state.running = true;
     state.abort = false;
     state.stream = stream;
-    ui.btn.style.display = 'none'; // no debe salir en el video
+    ui.btn.style.display = 'none'; /* no debe salir en el video */
 
     const mime = pickMime();
     const chunks = [];
@@ -750,7 +642,7 @@
     if (vt) vt.addEventListener('ended', () => { state.abort = true; });
 
     recorder.start(250);
-    await sleep(CONFIG.startDelayMs); // deja desaparecer el selector del navegador
+    await sleep(CONFIG.startDelayMs); /* deja desaparecer el selector del navegador */
 
     try {
       await runTimeline();
@@ -774,14 +666,8 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /*  API pública + atajo de teclado                                     */
+  /*  API pública + atajo F8 (F8 durante la grabación la aborta)         */
   /* ------------------------------------------------------------------ */
-  function showRecorderButton() {
-    buildUI();
-    if (state.running) return;
-    ui.btn.style.display = ui.btn.style.display === 'block' ? 'none' : 'block';
-  }
-
   function startFutBallTrailer() {
     buildUI();
     if (state.running) return;
@@ -793,12 +679,11 @@
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === CONFIG.hotkey) {
-      e.preventDefault();
-      showRecorderButton();
-    } else if (e.key === 'Escape' && e.isTrusted && state.running) {
-      abortTrailer();
-    }
+    if (e.key !== CONFIG.hotkey) return;
+    e.preventDefault();
+    buildUI();
+    if (state.running) { abortTrailer(); return; }
+    ui.btn.style.display = ui.btn.style.display === 'block' ? 'none' : 'block';
   });
 
   window.startFutBallTrailer = startFutBallTrailer;
@@ -808,7 +693,12 @@
     totalSeconds: totalSeconds,
     start: startFutBallTrailer,
     record: startRecordingFlow,
-    preview: async function () { state.running = true; state.abort = false; try { await runTimeline(); } finally { state.running = false; } },
+    preview: async function () {
+      if (state.running) return;
+      state.running = true;
+      state.abort = false;
+      try { await runTimeline(); } finally { state.running = false; }
+    },
     abort: abortTrailer
   };
 })();
