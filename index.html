@@ -630,6 +630,13 @@ html.is-touch:not(.is-standalone) #screen-lobby #helpLobby{top:40px}
 #screen-lobby #lobbySalas .lfil small{display:none}
 #screen-lobby #lobbySalas .lquick{flex:none;padding:5px 12px;font-size:.78rem;white-space:nowrap;border:2.5px solid #0a1f3d;border-radius:12px;background:linear-gradient(180deg,#fbbf24 0%,#f59e0b 100%);color:#2a1700;font-weight:900;box-shadow:0 3px 0 rgba(0,0,0,.4)}
 #screen-lobby #lobbySalas .lquick:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.4)}
+/* 1) Juego rápido: una sola píldora compacta junto a los filtros (sin botón grande debajo) */
+#screen-lobby #lobbySalas .panel>.lquick,#screen-lobby #lobbySalas .panel>#quickPlay{display:none!important}
+#screen-lobby #lobbySalas .lfilters .lquick{display:inline-block!important;width:auto;flex:none}
+/* 2) Título de Unirse a una sala online: entra completo */
+#screen-lobby #joinPanel>h2{font-size:13px!important;max-width:calc(100% - 24px)}
+/* 3) Sin barra inferior de Chat Global: el chat vive solo en #lobby-chat-slot */
+#screen-lobby :is([id*="chat" i],[class*="chat" i]):not(#lobby-chat-slot):not(#lobby-chat-slot *):not(:has(#lobby-chat-slot)){display:none!important}
 #screen-lobby #lobbySalas #roomList{display:flex;flex-direction:column;gap:5px!important;overflow-y:scroll;padding-right:8px;scrollbar-width:auto;scrollbar-color:#38bdf8 #161a1f}
 #screen-lobby #lobbySalas #roomList::-webkit-scrollbar{width:12px}
 #screen-lobby #lobbySalas #roomList::-webkit-scrollbar-track{background:#161a1f;border:2px solid #0a1f3d;border-radius:999px}
