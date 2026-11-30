@@ -6,7 +6,7 @@
  No modifica el juego online, PeerJS, editores, lesiones, tiros libres ni
  BotAIController: solo "envuelve" (en memoria) unas pocas funciones del motor
  y únicamente mientras hay un partido de Carrera en juego (CM.live).
- Guardado: localStorage 'futball_career_save_v2'.
+ Guardado: 5 slots independientes en localStorage ('futball_career_slot_1_v2' … 'futball_career_slot_5_v2'); cada slot guarda su propia Vitrina (S.trophies).
  ===================================================================== */
 (function(){
  const D1=window.LIGA_ARGENTINA_DATA,DB=window.LIGA_BNACIONAL_DATA,DU=window.LIGA_URUGUAY_DATA;
@@ -14,7 +14,9 @@
  let D=D1; /* datos de la categoría activa (S.division): 'primera' → LIGA_ARGENTINA_DATA · 'bnacional' → LIGA_BNACIONAL_DATA · 'uruguaya' → LIGA_URUGUAY_DATA */
  const dataOf=div=>div==='uruguaya'&&DU?DU:div==='bnacional'&&DB?DB:D1;
  const $=id=>document.getElementById(id);
- const K2='futball_career_save_v2';
+ const K2='futball_career_save_v2'; /* clave heredada (1 solo guardado): se migra al Slot 1 */
+ const NSLOTS=5,slotKey=n=>'futball_career_slot_'+n+'_v2';
+ let ACT=0,PEND=0; /* ACT = slot de la carrera en curso · PEND = slot elegido para la próxima carrera nueva */
  const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const rnd=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
  const safeTeam=(d,id)=>{try{return d&&d.getTeam?d.getTeam(id)||null:null}catch(e){return null}};
@@ -278,33 +280,181 @@
  /* Siguiente temporada: aplica ascensos y descensos y arma la nueva temporada (categoría que corresponda) */
  function nextSeasonFlow(){
   if(!S||CM.live)return;
-  if(isUY()){ /* Liga AUF Uruguaya: sin ascensos ni descensos → la temporada siguiente sigue en la Liga AUF Uruguaya */
-   if(!yearOver()&&!confirm('¿Pasar a la siguiente temporada? Se simula lo que falta del año y continuás en la Liga AUF Uruguaya (sin ascensos ni descensos).'))return;
-   try{
-    finishYear();
-    const ns=newSeason({division:'uruguaya',teamId:S.teamId,player:{name:S.player.name,num:S.player.num},matchMinutes:S.minutes,year:(S.year||1)+1});
-    S=ns;TAB='next';SEL=null;
-    save();hideTorneoLayer();openHub('next');flushModals();
-   }catch(e){console.warn('[CareerMode] siguiente temporada (Uruguay)',e);try{renderHub()}catch(er){}}
-   return;
-  }
-  if(!yearOver()&&!confirm('¿Pasar a la siguiente temporada? Se simula lo que falta del año y se aplican los ascensos y descensos entre Primera División y Primera Nacional.'))return;
+  if(!yearOver()&&!confirm(isUY()?'¿Pasar a la siguiente temporada? Se simula lo que falta del año y continuás en la Liga AUF Uruguaya (sin ascensos ni descensos).':'¿Pasar a la siguiente temporada? Se simula lo que falta del año y se aplican los ascensos y descensos entre Primera División y Primera Nacional.'))return;
   try{
    finishYear();
-   const R=closeYear(),me=S.teamId,old=S.division;
-   let best=JSON.parse(JSON.stringify(S.cross));
-   if(R.up.length){
-    const c1=swapDiv(S.cross,R.up,R.down),c2=swapDiv(S.cross,R.up,R.down.slice().reverse());
-    best=clashes(c1)<=clashes(c2)?c1:c2;
+   const plan={old:S.division,nd:'uruguaya',R:null,best:null};
+   if(!isUY()){
+    const R=closeYear(),me=S.teamId;
+    let best=JSON.parse(JSON.stringify(S.cross));
+    if(R.up.length){
+     const c1=swapDiv(S.cross,R.up,R.down),c2=swapDiv(S.cross,R.up,R.down.slice().reverse());
+     best=clashes(c1)<=clashes(c2)?c1:c2;
+    }
+    plan.R=R;plan.best=best;plan.nd=R.up.indexOf(me)>=0?'primera':R.down.indexOf(me)>=0?'bnacional':plan.old;
    }
-   const nd=R.up.indexOf(me)>=0?'primera':R.down.indexOf(me)>=0?'bnacional':old;
-   const z=best[nd],zonaDe={};z.A.forEach(id=>zonaDe[id]='A');z.B.forEach(id=>zonaDe[id]='B');
-   const ns=newSeason({division:nd,teamId:me,player:{name:S.player.name,num:S.player.num},matchMinutes:S.minutes,zones:{A:z.A.slice(),B:z.B.slice()},zonaDe,cross:best,year:(S.year||1)+1});
-   ns.modalQ=ns.modalQ||[];
-   ns.modalQ.unshift({k:'move',year:ns.year,up:R.up,down:R.down,from:old,to:nd});
-   S=ns;TAB='next';SEL=null;
-   save();hideTorneoLayer();openHub('next');flushModals();
+   const ev=evaluateSeason(),offers=buildOffers(ev,plan);
+   openMarket(ev,offers,plan);
   }catch(e){console.warn('[CareerMode] siguiente temporada',e);try{renderHub()}catch(er){}}
+ }
+ /* ---- Evaluación de la temporada: Valoración 1.0 – 10.0 = base 3.0 + colectivo (0–4) + individual (0–3) + disciplina (≤ 0) ---- */
+ const r1=x=>Math.round(x*10)/10,clampN=(x,a,b)=>Math.max(a,Math.min(b,x));
+ function evaluateSeason(){
+  const me=S.teamId,Pl=S.player||{};
+  let rows;
+  if(isBN()){const z=S.zones[S.myZone]||S.zones.A.concat(S.zones.B);rows=stats(z)}else rows=annualRows();
+  const i=rows.findIndex(r=>r.id===me),N=Math.max(2,rows.length),pos=i<0?N:i+1,mr=rows[i]||{pj:0,pts:0};
+  const posPts=1.2*(N-pos)/(N-1);
+  const eff=mr.pj?mr.pts/(3*mr.pj):0,effPts=1.2*eff;
+  /* playoffs / definición */
+  let poPts=0,poTxt='Sin clasificar a la fase final';
+  const po=S.po;
+  if(po&&po.rounds){
+   let idx=-1;STAGES.forEach((k,j)=>{(po.rounds[k]||[]).forEach(m=>{if(m&&(m.h===me||m.a===me))idx=Math.max(idx,j)})});
+   if(po.champ===me||(isBN()&&po.asc2===me)){poPts=.6;poTxt=po.champ===me?'Campeón de la fase final':'Ganó el Reducido'}
+   else if(idx>=0){poPts=idx===STAGES.length-1?.45:.1+.1*idx;poTxt='Llegó a: '+(STAGE_LBL[STAGES[idx]]||STAGES[idx])}
+  }
+  const yr=S.year||1,tit=(S.trophies||[]).filter(t=>t.year===yr),titPts=Math.min(1,.5*tit.length);
+  const col=clampN(posPts+poPts+effPts+titPts,0,4);
+  /* individual */
+  const g=((S.ps&&S.ps.USER)||{}).g|0,pj=Pl.sPj|0,miss=Pl.sMiss|0,part=pj+miss?pj/(pj+miss):0,gpm=pj?g/pj:0;
+  const goalPts=Math.min(1.5,g*.06+gpm*.8),partPts=1.5*part;
+  const ind=clampN(goalPts+partPts,0,3);
+  /* disciplina */
+  const yc=Pl.sYc|0,rd=Pl.sRed|0,dis=-(.15*yc+.5*rd);
+  const total=r1(clampN(3+col+ind+dis,1,10));
+  return{total,col:r1(col),ind:r1(ind),dis:r1(dis),pos,N,posPts:r1(posPts),eff,effPts:r1(effPts),poPts:r1(poPts),poTxt,tit:tit.length,titPts:r1(titPts),
+   g,pj,miss,part,goalPts:r1(goalPts),partPts:r1(partPts),yc,rd,mr,year:yr,teamId:me,division:S.division||'primera'};
+ }
+ const ratingLabel=r=>r>=9?'🌟 Temporada de crack':r>=7.5?'⭐ Gran temporada':r>=5.5?'👍 Temporada aceptable':'📉 Temporada floja';
+ /* ---- Mercado de pases: ofertas filtradas por la valoración ---- */
+ const pw=id=>{const v=S.str&&S.str[id];if(v)return v;let h=0;String(id).split('').forEach(c=>{h=(h+c.charCodeAt(0))%97});return 1+((BIG.indexOf(id)>=0||BIG_B.indexOf(id)>=0||bigU(id))?.1:0)+h/2000};
+ function marketPools(plan){
+  const me=S.teamId,idsOf=z=>z&&z.A&&z.B?z.A.concat(z.B):[];
+  let Pm,Bn;
+  if(plan.best){Pm=idsOf(plan.best.primera);Bn=idsOf(plan.best.bnacional)}
+  else{Pm=D1.teams.map(t=>t.id);Bn=DB&&DB.teams?DB.teams.map(t=>t.id):[]}
+  if(!Pm.length)Pm=D1.teams.map(t=>t.id);
+  const U=DU&&DU.teams?DU.teams.map(t=>t.id):[];
+  const f=a=>a.filter(x=>x!==me&&!!T(x)).sort((a,b)=>pw(b)-pw(a)); /* de más fuerte a más débil */
+  return{primera:f(Pm),bnacional:f(Bn),uruguaya:f(U)};
+ }
+ function buildOffers(ev,plan){
+  const pd=marketPools(plan),my=plan.nd,r=ev.total,out=[],used=new Set();
+  const take=(list,n,tag)=>{
+   const c=shuffle(list.filter(id=>!used.has(id)));
+   c.slice(0,n).forEach(id=>{used.add(id);out.push({id,tag})});
+  };
+  const own=pd[my]||[],n=own.length,sl=(a,b)=>own.slice(Math.floor(n*a),Math.max(Math.floor(n*a)+1,Math.floor(n*b)));
+  if(r>=7.5){
+   take(sl(0,.2),1,'top');
+   if(my==='bnacional')take(pd.primera.slice(0,Math.max(4,Math.ceil(pd.primera.length*.5))),1,'sup');
+   else take(sl(0,.25),1,'top');
+   if(my==='uruguaya')take(pd.primera.slice(0,Math.max(4,Math.ceil(pd.primera.length*.3))),2,'ext');
+   else take(pd.uruguaya.slice(0,Math.max(4,Math.ceil(pd.uruguaya.length*.5))),2,'ext');
+  }else if(r>=5.5){
+   if(my==='bnacional'){take(sl(0,.35),2,'asc');take(sl(.2,.7),2,'comp')}
+   else take(sl(.15,.7),4,'comp');
+  }else{
+   take(sl(.65,1),my==='primera'?2:3,'low');
+   if(my==='primera')take(pd.bnacional.slice(Math.floor(pd.bnacional.length*.3)),2,'inf');
+   else take(sl(.5,1),1,'low');
+  }
+  let g=0;while(out.length<3&&g++<5)take(own.slice(Math.floor(n*(r>=7.5?0:r>=5.5?.15:.5))),1,r>=7.5?'top':r>=5.5?'comp':'low');
+  g=0;while(out.length<3&&g++<5)take(own,1,'comp');
+  return out.slice(0,4).map(o=>Object.assign(o,{div:divOfPool(o.id,pd)}));
+ }
+ const divOfPool=(id,pd)=>pd.primera.indexOf(id)>=0?'primera':pd.bnacional.indexOf(id)>=0?'bnacional':'uruguaya';
+ const OFFER_TAG={top:'⭐ Club destacado de tu liga',sup:'⬆️ Club de división superior',ext:'🌎 Oferta del extranjero',comp:'💪 Club competitivo',asc:'🚀 Candidato al ascenso',low:'📉 Club de la parte baja',inf:'⬇️ Club de división inferior'};
+ const countryOf=div=>div==='uruguaya'?'Uruguay':'Argentina';
+ function injectMarketCSS(){
+  if($('cmMarketCSS'))return;
+  const st=document.createElement('style');st.id='cmMarketCSS';
+  st.textContent='#cmMarket{position:fixed;inset:0;z-index:100001;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(3,8,20,.86);overflow-y:auto}'+
+   '#cmMarket .mk{width:min(520px,96vw);max-height:94vh;overflow-y:auto;margin:auto;padding:16px 16px 14px;background:#fff7e6;color:#1b1b1b;border:4px solid #000;border-radius:24px;box-shadow:0 6px 0 #000,0 16px 30px rgba(0,0,0,.5);animation:cmTPop .3s cubic-bezier(.2,1.6,.4,1)}'+
+   '#cmMarket h1{margin:2px 0 6px;text-align:center;font-size:clamp(1.15rem,5vw,1.55rem);font-weight:900;font-style:italic;color:#facc15;-webkit-text-stroke:2px #000;text-shadow:0 3px 0 #000}'+
+   '#cmMarket .big{display:flex;flex-direction:column;align-items:center;margin:4px 0 8px}#cmMarket .big b{font-size:2.6rem;line-height:1;font-weight:900;color:#b45309;-webkit-text-stroke:1.5px #000;text-shadow:0 3px 0 #000}#cmMarket .big span{font-weight:900;font-size:.9rem;margin-top:4px}'+
+   '#cmMarket .bk{border:2.5px solid #000;border-radius:14px;background:#fff;margin:6px 0;padding:6px 10px;font-size:.8rem}#cmMarket .bk h3{margin:0 0 4px;font-size:.92rem;font-weight:900;display:flex;justify-content:space-between}'+
+   '#cmMarket .bk div.r{display:flex;justify-content:space-between;gap:8px;padding:1px 0;color:#374151;font-weight:700}#cmMarket .pos{color:#15803d;font-weight:900}#cmMarket .neg{color:#b91c1c;font-weight:900}'+
+   '#cmMarket .of{display:flex;align-items:center;gap:10px;border:3px solid #000;border-radius:16px;background:#fff;margin:7px 0;padding:8px;box-shadow:0 3px 0 #000}#cmMarket .of .cmBd{width:54px;height:54px;flex:none;display:block}'+
+   '#cmMarket .of .tx{flex:1;min-width:0;text-align:left}#cmMarket .of b{display:block;font-size:.95rem;font-weight:900;line-height:1.1}#cmMarket .of small{display:block;font-size:.72rem;color:#4b5563;font-weight:700;line-height:1.25}#cmMarket .of em{display:inline-block;margin-top:2px;font-size:.7rem;font-style:normal;font-weight:900;color:#1d4ed8}'+
+   '#cmMarket button{padding:9px 12px;font-size:.9rem;font-weight:900;border-radius:14px;border:3px solid #000;color:#fff;cursor:pointer;background:linear-gradient(180deg,#4cb5f7 0%,#1f8be3 100%);box-shadow:0 4px 0 #000}#cmMarket button:active{transform:translateY(3px);box-shadow:0 1px 0 #000}'+
+   '#cmMarket button.go{width:100%;margin-top:6px}#cmMarket button.ok{background:linear-gradient(180deg,#4ade80 0%,#15803d 100%)}#cmMarket .of button{flex:none}'+
+   '#cmMarket p.sub{margin:0 0 6px;text-align:center;font-size:.8rem;font-weight:700;color:#374151}';
+  document.head.appendChild(st);
+ }
+ const sg=v=>(v>0?'+':'')+v.toFixed(2).replace(/0$/,'');
+ function openMarket(ev,offers,plan){
+  injectMarketCSS();hideTorneoLayer();
+  const old=$('cmMarket');if(old)old.remove();
+  const el=document.createElement('div');el.id='cmMarket';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');document.body.appendChild(el);
+  const t0=T(S.teamId),ln=(a,b,c)=>'<div class="r"><span>'+a+'</span><span class="'+(c||'')+'">'+b+'</span></div>';
+  const screen1=()=>{
+   el.innerHTML='<div class="mk"><h1>⭐ Evaluación de la Temporada '+ev.year+'</h1>'+
+    '<div class="big"><b>'+ev.total.toFixed(1)+'</b><span>'+ratingLabel(ev.total)+' · '+E(t0?t0.name:'')+'</span></div>'+
+    '<div class="bk"><h3><span>🏟️ Rendimiento colectivo</span><span class="pos">'+sg(ev.col)+' / 4.0</span></h3>'+
+     ln('Posición final: '+ev.pos+'.º de '+ev.N+(isBN()?' (zona)':' (tabla)'),sg(ev.posPts))+
+     ln('Fase final: '+E(ev.poTxt),sg(ev.poPts))+
+     ln('Efectividad de puntos ('+Math.round(ev.eff*100)+'%)',sg(ev.effPts))+
+     ln('Títulos del año: '+ev.tit,sg(ev.titPts))+'</div>'+
+    '<div class="bk"><h3><span>⚽ Rendimiento individual</span><span class="pos">'+sg(ev.ind)+' / 3.0</span></h3>'+
+     ln('Goles: '+ev.g,sg(ev.goalPts))+
+     ln('Partidos jugados: '+ev.pj+' de '+(ev.pj+ev.miss)+' ('+Math.round(ev.part*100)+'%)',sg(ev.partPts))+'</div>'+
+    '<div class="bk"><h3><span>🟨 Disciplina</span><span class="'+(ev.dis<0?'neg':'pos')+'">'+sg(ev.dis)+'</span></h3>'+
+     ln('Amarillas: '+ev.yc+' × −0.15',sg(-.15*ev.yc),ev.yc?'neg':'')+
+     ln('Expulsiones: '+ev.rd+' × −0.50',sg(-.5*ev.rd),ev.rd?'neg':'')+'</div>'+
+    '<p class="sub">Valoración = 3.0 base + colectivo + individual + disciplina (mín. 1.0 · máx. 10.0)</p>'+
+    '<button id="cmMkNext" class="go" type="button">💼 Ver ofertas del Mercado de Pases</button></div>';
+   $('cmMkNext').onclick=screen2;
+  };
+  const screen2=()=>{
+   el.innerHTML='<div class="mk"><h1>💼 Mercado de Pases — Ofertas Recibidas</h1><p class="sub">Tu valoración: <b>'+ev.total.toFixed(1)+'</b> · '+ratingLabel(ev.total)+'</p>'+
+    offers.map((o,k)=>{const t=T(o.id);return '<div class="of"><span class="cmBd">'+badge(t)+'</span><div class="tx"><b>'+E(t.name)+'</b><small>'+E(DIVN[o.div])+' · '+countryOf(o.div)+'</small><em>'+(OFFER_TAG[o.tag]||'')+'</em></div><button type="button" data-of="'+k+'">Fichar</button></div>'}).join('')+
+    '<button id="cmMkStay" class="go ok" type="button">🏠 Renovar en mi club actual'+(t0?' · '+E(t0.shortName||t0.name):'')+'</button></div>';
+   el.querySelectorAll('[data-of]').forEach(b=>b.onclick=()=>choose(offers[+b.dataset.of]));
+   $('cmMkStay').onclick=()=>choose(null);
+  };
+  let busy=false;
+  const choose=o=>{
+   if(busy)return;busy=true;
+   try{
+    if(o&&!confirm('¿Fichar por '+T(o.id).name+'? Empezás la próxima temporada allí (tu historial y tu Vitrina se conservan).')){busy=false;return}
+    el.remove();
+    startNext(plan,o?o.id:null,ev);
+   }catch(e){console.warn('[CareerMode] fichaje',e);busy=false}
+  };
+  screen1();
+ }
+ const swapClubs=(cr,a,b)=>{const o=JSON.parse(JSON.stringify(cr));['primera','bnacional'].forEach(d=>{const z=o[d];if(!z)return;['A','B'].forEach(k=>{z[k]=z[k].map(id=>id===a?b:id===b?a:id)})});return o};
+ const zonesDe=z=>{const d={};z.A.forEach(id=>{d[id]='A'});z.B.forEach(id=>{d[id]='B'});return d};
+ /* arma la temporada siguiente (en el club actual o en el club que ofertó) */
+ function startNext(plan,to,ev){
+  const me=S.teamId,oldDiv=S.division,transfer=!!to&&to!==me,tgt=transfer?to:me;
+  const hist=(S.history||[]).concat([{year:S.year||1,teamId:me,club:(T(me)||{}).name||'',division:oldDiv,rating:ev.total,col:ev.col,ind:ev.ind,dis:ev.dis,to:transfer?tgt:null}]);
+  const base={player:{name:S.player.name,num:S.player.num},matchMinutes:S.minutes,year:(S.year||1)+1,trophies:(S.trophies||[]).slice(),history:hist,slot:ACT};
+  let ns,tgtName=(T(tgt)||{}).name||'';
+  const inU=!!DU&&!!safeTeam(DU,tgt);
+  if(inU){ /* Liga AUF Uruguaya (continúa o viene del extranjero) */
+   ns=newSeason(Object.assign({division:'uruguaya',teamId:tgt},base));
+   if(transfer)ns.modalQ.unshift({k:'fich',club:tgt,div:'uruguaya',year:ns.year,from:me});
+  }else if(plan.best){ /* Argentina → Argentina (misma o distinta categoría) */
+   let best=plan.best,nd=plan.nd;
+   if(transfer){best=swapClubs(best,me,tgt);nd=best.primera&&best.primera.A.concat(best.primera.B).indexOf(tgt)>=0?'primera':'bnacional'}
+   const z=best[nd],zonaDe=zonesDe(z);
+   ns=newSeason(Object.assign({division:nd,teamId:tgt,zones:{A:z.A.slice(),B:z.B.slice()},zonaDe,cross:best},base));
+   ns.modalQ=ns.modalQ||[];
+   if(transfer)ns.modalQ.unshift({k:'move',year:ns.year,up:plan.R.up,down:plan.R.down,from:oldDiv,to:nd,tf:tgt});
+   else ns.modalQ.unshift({k:'move',year:ns.year,up:plan.R.up,down:plan.R.down,from:oldDiv,to:nd});
+   if(transfer)ns.modalQ.unshift({k:'fich',club:tgt,div:nd,year:ns.year,from:me});
+  }else{ /* Uruguay → Argentina */
+   const cr={primera:defaultZones('primera'),bnacional:DB?defaultZones('bnacional'):null};
+   const inP=cr.primera&&cr.primera.A.concat(cr.primera.B).indexOf(tgt)>=0,nd=inP?'primera':'bnacional',z=cr[nd];
+   ns=newSeason(Object.assign({division:nd,teamId:tgt,zones:{A:z.A.slice(),B:z.B.slice()},zonaDe:zonesDe(z),cross:cr},base));
+   ns.modalQ=ns.modalQ||[];
+   ns.modalQ.unshift({k:'fich',club:tgt,div:nd,year:ns.year,from:me});
+  }
+  S=ns;TAB='next';SEL=null;
+  save();hideTorneoLayer();openHub('next');flushModals();
  }
 
  function newSeasonBN(st){
@@ -314,7 +464,7 @@
   if(!ok){const z=D.generarZonasAleatorias();zones={A:z.A.slice(),B:z.B.slice()}} /* Zonas A y B de 18 (cada clásico en zonas opuestas) */
   const zonaDe={};zones.A.forEach(id=>zonaDe[id]='A');zones.B.forEach(id=>zonaDe[id]='B');
   const str=newStr(),cross=crossFor(st,'bnacional',zones),copa=buildCopa(cross,str,st.teamId);
-  return{v:2,division:'bnacional',teamId:st.teamId,copa,cross,year:st.year||1,player:{name:st.player.name,num:st.player.num,ycTotal:0,susp:0},minutes:st.matchMinutes||5,
+  return{v:2,division:'bnacional',teamId:st.teamId,copa,cross,year:st.year||1,trophies:(st.trophies||[]).slice(),history:(st.history||[]).slice(),slot:st.slot||0,player:{name:st.player.name,num:st.player.num,ycTotal:0,susp:0},minutes:st.matchMinutes||5,
    zones,zonaDe,myZone:zonaDe[st.teamId],str,fixture:buildFixtureBN(zones.A,zones.B),fecha:1,phase:'regular',
    po:null,squad:newSquad(st.teamId,st.player.num),champShown:false,createdAt:Date.now(),
    torneo:'bnacional',aperturaChampionId:null,aperturaRunnerUpId:null,clausuraChampionId:null,clausuraRunnerUpId:null,trofeo:null,copaDue:null,copaInfo:null,
@@ -336,15 +486,83 @@
   const A=st.zones.A.slice();
   const B=alignClassics(A,st.zones.B);
   const str=newStr(),cross=crossFor(st,'primera',{A,B}),copa=buildCopa(cross,str,st.teamId);
-  return{v:2,division:'primera',teamId:st.teamId,copa,cross,year:st.year||1,player:{name:st.player.name,num:st.player.num,ycTotal:0,susp:0},minutes:st.matchMinutes||5,
+  return{v:2,division:'primera',teamId:st.teamId,copa,cross,year:st.year||1,trophies:(st.trophies||[]).slice(),history:(st.history||[]).slice(),slot:st.slot||0,player:{name:st.player.name,num:st.player.num,ycTotal:0,susp:0},minutes:st.matchMinutes||5,
    zones:{A,B},zonaDe:st.zonaDe,myZone:st.zonaDe[st.teamId],str,fixture:buildFixture(A,B),fecha:1,phase:'regular',
    po:null,squad:newSquad(st.teamId,st.player.num),champShown:false,createdAt:Date.now(),
    torneo:'apertura',aperturaChampionId:null,aperturaRunnerUpId:null,clausuraChampionId:null,clausuraRunnerUpId:null,trofeo:null,copaDue:null,copaInfo:null,
    modalQ:[{k:'intro',torneo:'apertura'}]};
  }
 
- function save(){try{localStorage.setItem(K2,JSON.stringify(S))}catch(e){}}
- function loadSave(){try{const s=JSON.parse(localStorage.getItem(K2)||'null');if(s&&s.v===2&&s.fixture&&s.squad&&s.zones){setDiv(s.division||'primera');if(T(s.teamId)){migrate(s);return s}}}catch(e){}return null}
+ /* ---- Slots de guardado (5) + Vitrina por slot ---- */
+ const divOfData=()=>D===DU&&DU?'uruguaya':D===DB&&DB?'bnacional':'primera';
+ const validSave=s=>!!s&&s.v===2&&!!s.fixture&&!!s.squad&&!!s.zones;
+ function rawSlot(n){try{return JSON.parse(localStorage.getItem(slotKey(n))||'null')}catch(e){return null}}
+ function migrateLegacySave(){
+  try{
+   const raw=localStorage.getItem(K2);if(!raw)return;
+   if(!localStorage.getItem(slotKey(1)))localStorage.setItem(slotKey(1),raw);
+   localStorage.removeItem(K2);
+  }catch(e){}
+ }
+ function firstEmpty(){for(let n=1;n<=NSLOTS;n++)if(!validSave(rawSlot(n)))return n;return 0}
+ function trophyAdd(s,torneo,id){
+  if(!s||!id||id!==s.teamId)return;
+  const arr=s.trophies=s.trophies||[],y=s.year||1,k=y+'|'+torneo;
+  if(arr.some(t=>t.k===k))return;
+  const t=T(id);
+  arr.push({k,torneo,year:y,teamId:id,club:t?t.name:'',div:s.division||'primera'});
+ }
+ function addTrophy(torneo,id){trophyAdd(S,torneo,id)}
+ function champQ(it){S.modalQ=S.modalQ||[];trophyAdd(S,it.torneo,it.id);S.modalQ.push(it)}
+ /* guardados viejos: reconstruye los títulos de la temporada en curso (la Vitrina es siempre propia de la carrera) */
+ function backfillTrophies(s){
+  s.trophies=Array.isArray(s.trophies)?s.trophies:[];
+  const me=s.teamId,C=s.copa;
+  const L=s.division==='uruguaya'?[['apertura',s.aperturaChampionId],['intermedio',s.intermedioChampionId],['clausura',s.clausuraChampionId],['auf',s.uyChampId]]:
+   s.division==='bnacional'?[['bnacional',s.po&&s.po.champ],['reducido',s.po&&s.po.asc2],['copa',C&&C.done?C.champ:null]]:
+   [['apertura',s.aperturaChampionId],['copa',C&&C.done?C.champ:null],['clausura',s.clausuraChampionId],['trofeo',s.trofeo&&s.trofeo.done?s.trofeo.w:null]];
+  L.forEach(x=>{if(x[1]&&x[1]===me)trophyAdd(s,x[0],me)});
+ }
+ function makeMeta(s){
+  const t=T(s.teamId);if(!t)return s.meta||null;
+  let info='';try{info=statusText()}catch(e){}
+  return{teamId:s.teamId,club:t.name,short:t.shortName,badge:t.badgeSvg,division:s.division||'primera',country:(s.division==='uruguaya'?'Uruguay':'Argentina'),year:s.year||1,info,player:s.player&&s.player.name||'',at:Date.now()};
+ }
+ function save(){
+  try{
+   if(!S)return;
+   if(!ACT)ACT=PEND||firstEmpty();
+   if(!ACT)return;
+   S.slot=ACT;S.trophies=Array.isArray(S.trophies)?S.trophies:[];S.meta=makeMeta(S);
+   localStorage.setItem(slotKey(ACT),JSON.stringify(S));
+  }catch(e){}
+ }
+ function loadSave(n){
+  try{
+   migrateLegacySave();
+   n=n||ACT;if(!n)return null;
+   const s=rawSlot(n);
+   if(validSave(s)){setDiv(s.division||'primera');if(T(s.teamId)){migrate(s);backfillTrophies(s);s.slot=n;ACT=n;return s}}
+  }catch(e){}
+  return null;
+ }
+ /* resumen liviano de un slot (sin tocar el estado de la carrera en curso) */
+ function peekSlot(n){
+  const s=rawSlot(n);if(!validSave(s))return null;
+  let m=s.meta;
+  if(!m||!m.badge){
+   const pd=divOfData();
+   try{setDiv(s.division||'primera');const t=T(s.teamId);if(!t)return null;
+    m={teamId:s.teamId,club:t.name,short:t.shortName,badge:t.badgeSvg,division:s.division||'primera',country:s.division==='uruguaya'?'Uruguay':'Argentina',year:s.year||1,info:'',player:s.player&&s.player.name||''}}
+   finally{setDiv(pd)}
+  }
+  return{meta:m,trophies:Array.isArray(s.trophies)?s.trophies.length:0};
+ }
+ function deleteSlot(n){
+  try{localStorage.removeItem(slotKey(n))}catch(e){}
+  if(ACT===n){ACT=0;S=null}
+  if(PEND===n)PEND=0;
+ }
  /* guardados anteriores (una sola temporada) → Torneo Apertura; si ya estaba finalizada pasa al Clausura */
  function migrate(s){
   const prev=S;S=s;
@@ -424,7 +642,8 @@
   if(gk){gk.gr+=ga;if(full){gk.pj++;if(ga===0)gk.v++}}
   if(full){const n=rnd(4,10);for(let i=0;i<n;i++){const d=wpick(L,e=>e.pos==='DEF'?sf(e):0,null);if(d)d.r++}}
  }
- function simMatchStats(m){try{if(!S||m.hg==null||m.ag==null)return;ps();simTeamStats(m.h,m.hg,m.ag,true);simTeamStats(m.a,m.ag,m.hg,true)}catch(e){console.warn('[CareerMode] stats sim',e)}}
+ function simMatchStats(m){try{if(!S||m.hg==null||m.ag==null)return;if(S.player&&(m.h===S.teamId||m.a===S.teamId))S.player.sMiss=(S.player.sMiss||0)+1; /* partido de tu club simulado sin vos */
+  ps();simTeamStats(m.h,m.hg,m.ag,true);simTeamStats(m.a,m.ag,m.hg,true)}catch(e){console.warn('[CareerMode] stats sim',e)}}
  /* Tu partido: acumula lo que registró index.html en window.MATCH_STATS (sin tocar el partido abandonado) */
  function accumSeason(L,r){
   if(!L||L.statsDone)return;L.statsDone=true;
@@ -509,12 +728,12 @@
    const ch=f1.w,lo=f1.w===f1.h?f1.a:f1.h;
    S.po.champ=ch;S.po.runnerUp=lo; /* Campeón de la Primera Nacional = 1.º Ascenso */
    S.modalQ=S.modalQ||[];
-   if(ch===S.teamId){S.modalQ.push({k:'champ',torneo:'bnacional',id:ch});S.po.out='asc'}
+   if(ch===S.teamId){champQ({k:'champ',torneo:'bnacional',id:ch});S.po.out='asc'}
    const t=r1.map(m=>m.w).concat([lo]).sort(seedCmp); /* Cuartos: 7 ganadores + perdedor de la Final */
    S.po.rounds.cuartos=[mk(t[0],t[7]),mk(t[3],t[4]),mk(t[1],t[6]),mk(t[2],t[5])];
    S.po.stage='cuartos';return;
   }
-  if(stg==='final'){const f=rd[0];S.po.asc2=f.w;S.phase='done';return}
+  if(stg==='final'){const f=rd[0];S.po.asc2=f.w;addTrophy('reducido',f.w);S.phase='done';return}
   const w=rd.map(m=>m.w),nx=stg==='cuartos'?'semis':'final';
   S.po.rounds[nx]=nx==='semis'?[mk(w[0],w[1]),mk(w[2],w[3])]:[mk(w[0],w[1],true)];
   S.po.stage=nx;
@@ -551,7 +770,7 @@
  }
  function newSeasonUY(st){
   const ids=DU.teams.map(t=>t.id),fx=buildFixtureUY(shuffle(ids)),zd={};ids.forEach(id=>{zd[id]='A'});
-  return{v:2,division:'uruguaya',teamId:st.teamId,copa:null,cross:{},year:st.year||1,player:{name:st.player.name,num:st.player.num,ycTotal:0,susp:0},minutes:st.matchMinutes||5,
+  return{v:2,division:'uruguaya',teamId:st.teamId,copa:null,cross:{},year:st.year||1,trophies:(st.trophies||[]).slice(),history:(st.history||[]).slice(),slot:st.slot||0,player:{name:st.player.name,num:st.player.num,ycTotal:0,susp:0},minutes:st.matchMinutes||5,
    zones:{A:ids.slice(),B:[]},zonaDe:zd,myZone:'A',uyIds:ids.slice(),str:newStrUY(),fixture:fx,fxAp:cleanFx(fx),fecha:1,phase:'regular',
    po:null,squad:newSquad(st.teamId,st.player.num),champShown:false,createdAt:Date.now(),
    torneo:'apertura',aperturaChampionId:null,aperturaRunnerUpId:null,intermedioChampionId:null,intermedioRunnerUpId:null,clausuraChampionId:null,clausuraRunnerUpId:null,
@@ -573,7 +792,7 @@
    const rows=stats(uyIds()),ch=rows[0].id,ru=rows[1]?rows[1].id:null;
    if(tn==='apertura'){S.apS=snapRows(rows);S.aperturaChampionId=ch;S.aperturaRunnerUpId=ru}
    else{S.clS=snapRows(rows);S.clausuraChampionId=ch;S.clausuraRunnerUpId=ru}
-   if(ch===S.teamId)S.modalQ.push({k:'champ',torneo:tn,id:ch}); /* trofeo en la Vitrina + escena de campeón */
+   if(ch===S.teamId)champQ({k:'champ',torneo:tn,id:ch}); /* trofeo en la Vitrina + escena de campeón */
    if(tn==='apertura')startIntermedio(rows.map(r=>r.id));else startDefinicion();
    return;
   }
@@ -606,7 +825,7 @@
   S.uyChampId=id;S.uyRunnerUpId=ru||null;
   if(S.po){S.po.champ=id;S.po.runnerUp=ru||null}
   S.phase='done';
-  S.modalQ=S.modalQ||[];if(id===S.teamId)S.modalQ.push({k:'champ',torneo:'auf',id});
+  S.modalQ=S.modalQ||[];if(id===S.teamId)champQ({k:'champ',torneo:'auf',id});
  }
  /* Tabla Anual completa → Semifinal (Campeón Apertura vs Campeón Clausura) y Final vs 1.º de la Tabla Anual */
  function startDefinicion(){
@@ -631,7 +850,7 @@
   if(S.torneo==='intermedio'){ /* Final del Intermedio → título oficial + Clausura */
    const f=rd[0];
    S.intermedioChampionId=f.w;S.intermedioRunnerUpId=f.w===f.h?f.a:f.h;
-   if(f.w===S.teamId)S.modalQ.push({k:'champ',torneo:'intermedio',id:f.w});
+   if(f.w===S.teamId)champQ({k:'champ',torneo:'intermedio',id:f.w});
    startClausuraUY();return;
   }
   const a1=S.anualFirstId;
@@ -785,7 +1004,7 @@
   const i=COPA_ST.indexOf(stage);
   if(stage==='final'){
    const f=rd[0];C.champ=f.w;C.runnerUp=f.w===f.h?f.a:f.h;C.done=true;
-   if(C.champ===S.teamId){S.modalQ=S.modalQ||[];S.modalQ.push({k:'champ',torneo:'copa',id:C.champ})}
+   if(C.champ===S.teamId){S.modalQ=S.modalQ||[];champQ({k:'champ',torneo:'copa',id:C.champ})}
    return;
   }
   const w=rd.map(m=>m.w),hb=Math.ceil(C.byes.length/2),L=i===0?C.byes.slice(0,hb).concat(w,C.byes.slice(hb)):w,nx=[];
@@ -825,7 +1044,7 @@
  function endTorneo(){
   const ch=S.po.champ,ru=S.po.runnerUp,tn=S.torneo;
   S.modalQ=S.modalQ||[];
-  if(ch===S.teamId)S.modalQ.push({k:'champ',torneo:tn,id:ch});
+  if(ch===S.teamId)champQ({k:'champ',torneo:tn,id:ch});
   if(tn==='apertura'){S.aperturaChampionId=ch;S.aperturaRunnerUpId=ru;startClausura()}
   else{S.clausuraChampionId=ch;S.clausuraRunnerUpId=ru;startTrofeo()}
  }
@@ -852,7 +1071,7 @@
  }
  function trofeoDone(){
   const t=S.trofeo;if(!t||!t.done)return;
-  if(t.w===S.teamId){S.modalQ=S.modalQ||[];S.modalQ.push({k:'champ',torneo:'trofeo',id:t.w})}
+  if(t.w===S.teamId){S.modalQ=S.modalQ||[];champQ({k:'champ',torneo:'trofeo',id:t.w})}
  }
  function simRest(){
   if(S.phase==='trofeo'){simTrofeo();save();return}
@@ -1254,13 +1473,13 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
   hub.innerHTML='<div class="cmWrap"><div class="cmHead"><button id="cmBack" class="cmGhost" type="button">← Menú</button>'+
    '<div class="cmTitle"><span class="bd">'+badge(t)+'</span><div><b>'+E(t.name)+'</b><small>'+E(S.player.name)+' (#'+S.player.num+') · '+statusText()+'</small></div></div>'+
    '<button id="cmNew" class="cmGhost" type="button">🆕 Nueva carrera</button></div>'+
-   '<nav class="cmTabs">'+[['next','⚽ Próximo Partido'],['table','📊 Tabla de Posiciones'],['anual','📆 Tabla Anual'],['fix',isUY()?'📅 Fixture / Definición':isBN()?'📅 Fixture / Reducido':'📅 Fixture / Playoffs'],['cal','🗓️ Calendario'],['copa','🏆 Copa Argentina'],['squad','👕 Mi Plantel']].filter(x=>!(isBN()&&x[0]==='anual')&&!(isUY()&&x[0]==='copa'))
+   '<nav class="cmTabs">'+[['next','⚽ Próximo Partido'],['table','📊 Tabla de Posiciones'],['anual','📆 Tabla Anual'],['fix',isUY()?'📅 Fixture / Definición':isBN()?'📅 Fixture / Reducido':'📅 Fixture / Playoffs'],['cal','🗓️ Calendario'],['vit','🏆 Vitrina'],['copa','🏆 Copa Argentina'],['squad','👕 Mi Plantel']].filter(x=>!(isBN()&&x[0]==='anual')&&!(isUY()&&x[0]==='copa'))
     .map(x=>'<button type="button" data-tab="'+x[0]+'" class="'+(TAB===x[0]?'on':'')+'">'+x[1]+'</button>').join('')+'</nav>'+
    '<div id="cmBody"></div></div>';
   const body=$('cmBody');
   if(isBN()&&TAB==='anual')TAB='next';
   if(isUY()&&TAB==='copa')TAB='next';
-  body.innerHTML=TAB==='table'?tabTable():TAB==='anual'?tabAnual():TAB==='fix'?tabFixture():TAB==='cal'?tabCal():TAB==='copa'?tabCopa():TAB==='squad'?tabSquad():tabNext();
+  body.innerHTML=TAB==='table'?tabTable():TAB==='anual'?tabAnual():TAB==='fix'?tabFixture():TAB==='cal'?tabCal():TAB==='vit'?tabVitrina():TAB==='copa'?tabCopa():TAB==='squad'?tabSquad():tabNext();
   wireHub();
  }
  function wireHub(){
@@ -1282,8 +1501,8 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  }
  const nextBtn=cls=>'<button id="cmNextSeason" class="'+cls+'" type="button">➡️ Siguiente temporada</button>';
  function newSeasonFlow(){
-  if(!confirm('¿Empezar una nueva carrera? Se borra el progreso guardado de la campaña actual.'))return;
-  try{localStorage.removeItem(K2)}catch(e){}
+  if(!confirm('¿Empezar una nueva carrera? Volvés al menú y elegís un slot; tu campaña actual queda guardada en su slot.'))return;
+  save();PEND=0;ACT=0;
   S=null;const c=$('cmCont');if(c)c.remove();
   show('career-screen');
  }
@@ -1487,6 +1706,7 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
 .cmVt b{font-size:.72rem;color:#facc15;font-style:italic;text-transform:uppercase;line-height:1.1}
 .cmVt .cmBd{width:40px;height:40px}
 .cmVt .pd{font-size:.8rem;font-weight:900;color:#94a3b8;font-style:italic;padding:10px 0}
+.cmVy{display:flex;align-items:center;gap:6px;width:100%;text-align:left;background:#0f1317;border:1.5px solid #0a1f3d;border-radius:10px;padding:3px 6px}.cmVy .cmBd{width:28px;height:28px;flex:none}.cmVy b{font-size:.7rem;color:#facc15;font-style:normal;text-transform:none}.cmVy small{display:block;font-size:.66rem;color:#cfe3ff;line-height:1.1}
 .cmVt .cn2{font-size:.76rem;font-weight:900;line-height:1.1}
 .cmVt.me{border-color:#facc15;box-shadow:0 0 14px rgba(250,204,21,.5),0 3px 0 rgba(0,0,0,.4)}
 .cmVt em{font-style:normal;font-size:.6rem;font-weight:900;color:#0a1f3d;background:#facc15;border-radius:999px;padding:1px 8px}
@@ -1718,6 +1938,21 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
    return '<div class=\"cmVt'+(id?' got':'')+(mine?' me':'')+'\"><span class=\"ti\">'+certIcon(x[0],46)+'</span><b>'+E(CERT[x[0]])+'</b>'+(t?'<span class=\"cmBd\">'+badge(t)+'</span><span class=\"cn2\">'+E(t.name)+'</span>'+(mine?'<em>¡Tu club!</em>':''):'<span class=\"pd\">Por definir</span>')+'</div>';
   }).join('')+'</div></div>';
  }
+ /* Vitrina de la carrera: lee SOLO S.trophies (estado propio de este slot) */
+ function tabVitrina(){
+  const tr=Array.isArray(S.trophies)?S.trophies:[],t0=T(S.teamId),mb=S.meta&&S.meta.badge;
+  const bd=id=>{const t=T(id);return t?badge(t):(mb?badge({badgeSvg:mb,id:S.teamId}):'')};
+  const head='<div class=\"cmCard\"><h2>🏆 Vitrina de Trofeos · Slot '+(ACT||S.slot||1)+'</h2><div class=\"cmNote\">'+(t0?E(t0.name)+' · ':'')+'Títulos conquistados en esta carrera: <b>'+tr.length+'</b></div>';
+  if(!tr.length)return head+'<div class=\"cmNote\" style=\"margin-top:8px\">Todavía no ganaste ningún trofeo en esta carrera. ¡A salir campeón!</div></div>';
+  const order=['apertura','intermedio','clausura','bnacional','reducido','copa','trofeo','auf'],g={};
+  tr.forEach(x=>{(g[x.torneo]=g[x.torneo]||[]).push(x)});
+  const keys=order.filter(k=>g[k]).concat(Object.keys(g).filter(k=>order.indexOf(k)<0));
+  return head+'<div class=\"cmVit\" style=\"margin-top:8px\">'+keys.map(k=>{
+   const L=g[k].slice().sort((a,b)=>a.year-b.year);
+   return '<div class=\"cmVt got me\"><span class=\"ti\">'+certIcon(k,46)+'</span><b>'+E(CERT[k]||k)+'</b><span class=\"cn2\">× '+L.length+'</span>'+
+    L.map(x=>'<span class=\"cmVy\"><span class=\"cmBd\">'+bd(x.teamId)+'</span><span><b>Temporada '+x.year+'</b><small>'+E(x.club||(t0?t0.name:''))+'</small></span></span>').join('')+'</div>';
+  }).join('')+'</div></div>';
+ }
  function tabCal(){
   const it=calItems(),lim=12,show=CALALL?it:it.slice(0,lim);
   return vitrinaHtml()+'<div class=\"cmCard\"><h2>🗓️ Calendario · Próximos compromisos</h2>'+
@@ -1840,8 +2075,10 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  /* Suspensiones: cumplen fecha los ya suspendidos, después se procesan las tarjetas de este partido */
  function applyDiscipline(L0){
   const L=L0||LIVE,info=S.squad.info,P=S.player;
+  if(L0||(L&&L.extraId!=null))P.sMiss=(P.sMiss||0)+1;else P.sPj=(P.sPj||0)+1; /* partido jugado / no jugado (suspendido) */
   [P].concat(Object.keys(info).map(id=>info[id])).forEach(p=>{if((p.susp||0)>0)p.susp=Math.max(0,p.susp-1)});
   const proc=(p,yc,exp)=>{
+   if(p===P){P.sYc=(P.sYc||0)+(yc|0);if(exp)P.sRed=(P.sRed||0)+1} /* disciplina de la temporada */
    if(exp){p.susp=1;return}
    if(yc>0){p.ycTotal=(p.ycTotal||0)+1;if(p.ycTotal>=4){p.susp=1;p.ycTotal=0}}
   };
@@ -2608,9 +2845,12 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
    const mine=um?(um.h===S.teamId?um.a:um.h):null,sg=id=>'<b>'+E(T(id).shortName)+'</b>';
    const rv=mine?'<p><span class="cmBd" style="display:block;width:72px;height:72px;margin:0 auto 4px">'+badge(T(mine))+'</span>Tu rival en 32avos de Final: <b style="font-size:1.05rem">'+E(T(mine).name)+'</b><br>Sede neutral: <b>'+E(T(um.venue).shortName)+'</b> ('+E(T(um.venue).name)+')</p>':'<p><b>¡Bolilla de privilegio!</b> Tu equipo pasa directo a los 16avos de Final.</p>';
    h='<div class="cmTc">'+copaArgSvg(84)+'<h1>🏆 SORTEO COPA ARGENTINA</h1>'+rv+'<div class="sorteo">'+r.map(m=>'<div class="'+((m.h===S.teamId||m.a===S.teamId)?'me':'')+'">'+sg(m.h)+' vs '+sg(m.a)+' <small>🏟️ '+E(T(m.venue).shortName)+'</small></div>').join('')+'</div>'+(C.byes.length?'<p style="margin:8px 0">Directo a 16avos: '+C.byes.map(sg).join(' · ')+'</p>':'<p style="margin:8px 0">64 equipos: '+C.np+' de Primera División + '+C.nb+' de Primera Nacional</p>')+'<p>Partido único · penales directos si empatan.</p><button id="cmTorneoBtn" type="button">Continuar</button></div>';
+  }else if(it.k==='fich'&&T(it.club)){
+   const nt=T(it.club),ot=T(it.from);
+   h='<div class="cmTc gold">'+cupSvg('#facc15',64)+'<h1>🔁 ¡NUEVO CLUB!</h1><div class="vs"><div><span class="cmBd">'+badge(nt)+'</span><b>'+E(nt.name)+'</b><small>'+E(DIVN[it.div])+' · '+countryOf(it.div)+'</small></div></div><p>Temporada '+it.year+'. Dejás '+E(ot?ot.name:'tu club anterior')+' y empezás una nueva etapa. Tu historial y tu Vitrina de trofeos se conservan.</p><button id="cmTorneoBtn" type="button">Continuar</button></div>';
   }else if(it.k==='move'){
    const li=(ids,c)=>ids.length?ids.map(id=>'<div style="color:'+c+'"'+(id===S.teamId?' class="me"':'')+'><b>'+E(T(id).name)+'</b></div>').join(''):'<div>—</div>';
-   const mine=it.to!==it.from?(it.to==='primera'?'<p style="color:#15803d"><b>⬆️ ¡Tu club ASCENDIÓ a Primera División!</b></p>':'<p style="color:#b91c1c"><b>⬇️ Tu club DESCENDIÓ a la Primera Nacional.</b></p>'):'<p>Tu club sigue en '+DIVN[it.to]+'.</p>';
+   const mine=it.tf?'<p><b>🔁 Fichaste por '+E(T(it.tf).name)+'</b> · '+DIVN[it.to]+'</p>':it.to!==it.from?(it.to==='primera'?'<p style="color:#15803d"><b>⬆️ ¡Tu club ASCENDIÓ a Primera División!</b></p>':'<p style="color:#b91c1c"><b>⬇️ Tu club DESCENDIÓ a la Primera Nacional.</b></p>'):'<p>Tu club sigue en '+DIVN[it.to]+'.</p>';
    h='<div class="cmTc gold">'+cupSvg('#facc15',72)+'<h1>ASCENSOS Y DESCENSOS</h1><p>Temporada '+it.year+' · '+DIVN[it.to]+'</p>'+mine+'<div class="sorteo"><div><b>⬆️ Ascienden a Primera División</b></div>'+li(it.up,'#15803d')+'<div style="margin-top:6px"><b>⬇️ Descienden a Primera Nacional</b></div>'+li(it.down,'#b91c1c')+'</div><button id="cmTorneoBtn" type="button">Continuar</button></div>';
   }else if(it.k==='champ'){
    el.classList.add('cmScene');
@@ -2654,17 +2894,47 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
   },true);
  }
 
+ function injectSlotCSS(){
+  if($('cmSlotCSS'))return;
+  const st=document.createElement('style');st.id='cmSlotCSS';
+  st.textContent=`#cmCont .cmSlH{font-size:1.05rem;font-weight:900;color:#fff}
+#cmCont .cmSlG{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+#cmCont .cmSl{display:flex;flex-direction:column;gap:6px;padding:8px;background:#161a1f;border:2.5px solid #0a1f3d;border-radius:16px;box-shadow:0 3px 0 rgba(0,0,0,.4);min-width:0}
+#cmCont .cmSl.on{border-color:#facc15;box-shadow:0 0 14px rgba(250,204,21,.55),0 3px 0 rgba(0,0,0,.4)}
+#cmCont .cmSl.emp{align-items:center;justify-content:center;text-align:center;color:#94a3b8;font-weight:800;min-height:112px}
+#cmCont .cmSn{font-size:.72rem;font-weight:900;color:#facc15;text-transform:uppercase;font-style:italic}
+#cmCont .cmSr{display:flex;align-items:center;gap:8px;min-width:0}
+#cmCont .cmSr .cmBd{width:46px;height:46px;flex:none}
+#cmCont .cmSr b{font-size:.92rem;color:#fff;line-height:1.1}
+#cmCont .cmSr small{display:block;font-size:.72rem;color:#38bdf8;line-height:1.2}
+#cmCont .cmSb{display:flex;gap:6px}
+#cmCont .cmSb button{flex:1;padding:7px 8px;border-radius:12px;border:2px solid #0a1f3d;font-weight:900;font-size:.8rem;color:#fff;background:linear-gradient(180deg,#4cb5f7 0%,#1f8be3 100%);box-shadow:0 3px 0 rgba(0,0,0,.4);cursor:pointer}
+#cmCont .cmSb button.del{background:linear-gradient(180deg,#f87171 0%,#b91c1c 100%)}
+#cmCont .cmSb button:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.4)}`;
+  document.head.appendChild(st);
+ }
+ function renderSlots(d){
+  migrateLegacySave();
+  if(!PEND||validSave(rawSlot(PEND)))PEND=firstEmpty();
+  let h='<div class=\"cmSlH\">💾 Partidas guardadas · Modo Carrera</div><div class=\"cmSlG\">';
+  for(let n=1;n<=NSLOTS;n++){
+   const p=peekSlot(n);
+   if(!p){h+='<div class=\"cmSl emp'+(PEND===n?' on':'')+'\"><span class=\"cmSn\">Slot '+n+'</span><span>Vacío</span><div class=\"cmSb\"><button type=\"button\" data-pick=\"'+n+'\">'+(PEND===n?'✔ Elegido para nueva carrera':'Usar para nueva carrera')+'</button></div></div>';continue}
+   const m=p.meta,dv=DIVN[m.division]||m.division;
+   h+='<div class=\"cmSl'+(ACT===n&&S?' on':'')+'\"><span class=\"cmSn\">Slot '+n+'</span><div class=\"cmSr\"><span class=\"cmBd\">'+badge({badgeSvg:m.badge,id:m.teamId})+'</span><div><b>'+E(m.club)+'</b><small>'+E(dv)+' · '+E(m.country)+'</small><small>Temporada '+m.year+' · 🏆 '+p.trophies+'</small>'+(m.info?'<small>'+E(m.info)+'</small>':'')+'</div></div><div class=\"cmSb\"><button type=\"button\" data-load=\"'+n+'\">▶ Cargar</button><button type=\"button\" class=\"del\" data-del=\"'+n+'\">🗑 Borrar</button></div></div>';
+  }
+  h+='</div><div class=\"cNote\">Cada slot es una carrera independiente (con su propia Vitrina de trofeos). Elegí un slot vacío y un club para empezar otra.</div>';
+  d.innerHTML=h;
+  d.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{PEND=+b.dataset.pick;renderSlots(d)});
+  d.querySelectorAll('[data-load]').forEach(b=>b.onclick=()=>{const n=+b.dataset.load,ls=loadSave(n);if(ls){S=ls;openHub('next');flushModals()}else{alert('No se pudo cargar el Slot '+n+'.');renderSlots(d)}});
+  d.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const n=+b.dataset.del,p=peekSlot(n);if(!confirm('¿Borrar el Slot '+n+(p?' ('+p.meta.club+')':'')+'? Se pierde la carrera y su Vitrina de trofeos.'))return;deleteSlot(n);renderSlots(d)});
+ }
  function injectContinue(){
   const root=$('career-root');if(!root)return;
-  const ex=$('cmCont');
-  const sv=loadSave();
-  if(!sv){if(ex)ex.remove();return}
-  if(ex)return;
-  const t=T(sv.teamId),d=document.createElement('div');d.id='cmCont';
-  const bn=sv.division==='bnacional',tl=bn?'Primera Nacional · ':sv.torneo==='clausura'?'Clausura · ':'Apertura · ',info=sv.division==='uruguaya'?uyContInfo(sv):sv.phase==='regular'?tl+'Fecha '+sv.fecha+'/'+(bn?17:16)+' · Zona '+sv.myZone:sv.phase==='playoffs'?tl+(bn?'Final / Reducido':'Playoffs'):sv.phase==='trofeo'?'Trofeo de Campeones':'Temporada finalizada';
-  d.innerHTML='<b>▶ Campaña guardada: '+E(t.name)+'</b><div class="cNote">'+E(sv.player.name)+' (#'+sv.player.num+') · '+info+'. Si iniciás una temporada nueva, se reemplaza la guardada.</div><div class="cmRow"><button type="button" id="cmCont1" class="cmBig">▶ CONTINUAR TEMPORADA</button></div>';
-  root.insertBefore(d,root.firstChild);
-  $('cmCont1').onclick=()=>{S=loadSave();if(S){openHub('next');flushModals()}};
+  injectSlotCSS();
+  let d=$('cmCont');
+  if(!d){d=document.createElement('div');d.id='cmCont';root.insertBefore(d,root.firstChild)}
+  renderSlots(d);
  }
 
  /* ------------------------------------------------------------------
@@ -2707,7 +2977,12 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
   const root=$('career-root');
   if(root)new MutationObserver(()=>{if(!$('cmCont'))injectContinue();removeLegacyDiv()}).observe(root,{childList:true});
   window.addEventListener('career:start',e=>{
-   try{S=newSeason(e.detail||{});save();restoreData();const c=$('cmCont');if(c)c.remove();removeLegacyDiv();openHub('next');flushModals()}
+   try{
+    let n=PEND||firstEmpty();
+    if(!n){const r=parseInt(prompt('Los 5 slots están ocupados. Elegí el slot (1-5) a sobrescribir:','1'),10);if(!(r>=1&&r<=NSLOTS))return;n=r}
+    if(validSave(rawSlot(n))&&!confirm('El Slot '+n+' ya tiene una carrera. ¿Sobrescribirla?'))return;
+    ACT=n;PEND=0;
+    S=newSeason(Object.assign({},e.detail||{},{trophies:[]}));S.trophies=[];save();restoreData();const c=$('cmCont');if(c)c.remove();removeLegacyDiv();openHub('next');flushModals()}
    catch(er){console.error('[CareerMode] no se pudo crear la temporada',er)}
   });
   window.CAREER_MODE_API={getSeason:()=>S,getDivision:()=>S?S.division||'primera':(window.CAREER_DIVISION||'primera'),openHub,newSeason,_t:{buildFixture,stats,simKO,rounds15,applyStamina,stamF,clash,setS:v=>{S=v},userMatch,recordUser,simRest}};
