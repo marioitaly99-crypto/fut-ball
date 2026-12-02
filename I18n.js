@@ -9,6 +9,13 @@
  * - Coincidencia exacta -> patrones dinámicos (números/variables) -> frases parciales
  * - El texto original (español) se conserva por nodo para alternar sin recargar
  * - Traduce <option>, placeholder, title, aria-label, alt, label y botones input
+ * - Respaldo universal: cualquier texto que siga en español se traduce con un
+ *   traductor automático (cola con fetch + lotes debounced) y se guarda en
+ *   localStorage ('futball_i18n_cache_en' / 'futball_i18n_cache_pt'), de modo
+ *   que en próximas visitas es instantáneo. Desactivable con
+ *   window.FUTBALL_I18N_AUTOTRANSLATE = false (antes de cargar este script).
+ *   Solo se envía texto de la interfaz; los nombres de clubes/ligas se enmascaran
+ *   y los mensajes de usuarios del chat nunca se procesan.
  * - Nunca traduce nombres de clubes/ligas/usuarios ni mensajes de usuarios del chat
  *   (sí traduce los mensajes del sistema del chat)
  *
@@ -809,6 +816,296 @@
   }
 
   /* ================================================================== *
+   *  TRADUCTOR AUTOMÁTICO (respaldo universal) + CACHÉ EN localStorage
+   * ================================================================== */
+  var MT_ENDPOINT = 'https://translate.googleapis.com/translate_a/single';
+  var MT_MAX_CHARS = 900;
+  var MT_MAX_ENTRIES = 3000;
+  var MT_CACHE_PREFIX = 'futball_i18n_cache_';
+  var autoMT = window.FUTBALL_I18N_AUTOTRANSLATE !== false && typeof fetch === 'function';
+
+  // Nombres propios que nunca se traducen (se enmascaran antes de enviar)
+  var PROTECTED = [
+    'Boca Juniors', 'Boca', 'River Plate', 'River', 'Racing Club', 'Racing', 'Independiente',
+    'San Lorenzo', 'Estudiantes de La Plata', 'Estudiantes', 'Gimnasia y Esgrima', 'Gimnasia',
+    'Defensa y Justicia', 'Vélez Sarsfield', 'Vélez', 'Velez', 'Lanús', 'Lanus', 'Banfield',
+    'Talleres', 'Belgrano', "Newell's Old Boys", 'Newell’s Old Boys', "Newell's", 'Newell’s',
+    'Rosario Central', 'Central Córdoba', 'Colón', 'Unión de Santa Fe', 'Unión', 'Huracán',
+    'Argentinos Juniors', 'Argentinos', 'Tigre', 'Platense', 'Sarmiento', 'Instituto',
+    'Godoy Cruz', 'Barracas Central', 'Riestra', 'Atlético Tucumán', 'Atlético', 'Aldosivi',
+    'Quilmes', 'Chacarita', 'Ferro', 'Nueva Chicago', 'Mitre', 'Real Madrid', 'Barcelona',
+    'Manchester City', 'Manchester United', 'Liverpool', 'Bayern', 'Juventus', 'Flamengo',
+    'Palmeiras', 'Corinthians', 'Liga Profesional', 'Primera División', 'Primera Nacional',
+    'Copa Argentina', 'Copa Libertadores', 'Copa Sudamericana', 'Selección Argentina',
+    'Champions League', 'Superliga', 'FUT-BALL'
+  ];
+  var protectedRe = null;
+
+  function getProtectedRe() {
+    if (!protectedRe) {
+      var keys = PROTECTED.slice().sort(function (a, b) { return b.length - a.length; });
+      protectedRe = new RegExp(
+        '(^|[^' + LETTER_CLASS + '_])(' + keys.map(escapeRe).join('|') + ')(?![' + LETTER_CLASS + '_])',
+        'gi'
+      );
+    }
+    return protectedRe;
+  }
+
+  function maskProtected(text) {
+    var names = [];
+    var out = text.replace(getProtectedRe(), function (m, pre, name) {
+      names.push(name);
+      return pre + 'XQ' + (names.length - 1) + 'X';
+    });
+    return { text: out, names: names };
+  }
+
+  function unmaskProtected(text, names) {
+    var seen = 0;
+    var out = text.replace(/X\s*Q\s*(\d+)\s*X/gi, function (m, i) {
+      i = parseInt(i, 10);
+      if (names[i] === undefined) return m;
+      seen++;
+      return names[i];
+    });
+    return seen >= names.length ? out : null; // si faltó algún nombre, se descarta
+  }
+
+  // --- Detección heurística de texto todavía en español ---
+  function toSet(str) {
+    var o = Object.create(null), a = str.split(/\s+/);
+    for (var i = 0; i < a.length; i++) if (a[i]) o[a[i]] = 1;
+    return o;
+  }
+  var ES_WORDS = toSet(
+    'el la los las del y en un una unos unas con tu tus al lo más sin su sus cómo qué está estás están ' +
+    'hay muy también pero donde dónde cuando cuándo tenés podés querés sos vos tiene tienen es ayuda menos ' +
+    'nuevo nueva nuevos nuevas anterior opciones opción inicio mensaje mensajes gracias bienvenida usuario ' +
+    'jugador jugadores equipo equipos torneo torneos cancha camiseta arquero delantero jugar ganar perder ' +
+    'elegir elegí crear creá unirse volver empezar terminar seguir esperando esperá cargando buscando ' +
+    'aceptar rechazar rival rivales hasta desde todavía siempre ahora aquí acá allá otro otra otros otras ' +
+    'mejor peor primero tercero año años día días'
+  );
+  var NOT_VOSEO = toSet('já lá até café sofá bebé será pelé olé irá verá fará');
+  var RE_ES_SUFFIX = /^[a-záéíóúüñ]{4,}(ción|ciones|sión|siones|miento|mientos|idad|idades)$/;
+  var RE_VOSEO = /^[a-záéíóúüñ]{3,}[áéí]$/;
+  var spCache = Object.create(null), spCount = 0;
+
+  function looksSpanish(text) {
+    var c = spCache[text];
+    if (c !== undefined) return c;
+    var t = text.replace(getProtectedRe(), '$1 ');
+    var res = false;
+    if (/[¿¡ñÑ]/.test(t)) {
+      res = true;
+    } else {
+      var words = t.toLowerCase().split(/[^a-záéíóúüñ]+/);
+      for (var i = 0; i < words.length && !res; i++) {
+        var w = words[i];
+        if (!w) continue;
+        if (ES_WORDS[w] || RE_ES_SUFFIX.test(w) || (RE_VOSEO.test(w) && !NOT_VOSEO[w])) res = true;
+      }
+    }
+    if (spCount > 4000) { spCache = Object.create(null); spCount = 0; }
+    spCache[text] = res;
+    spCount++;
+    return res;
+  }
+
+  // --- Caché persistente ---
+  var mtCache = { en: null, pt: null };
+  var mtDirty = {};
+  var mtSaveTimer = null;
+
+  function mtLoad(lang) {
+    if (mtCache[lang]) return mtCache[lang];
+    var o = {};
+    try {
+      var raw = window.localStorage.getItem(MT_CACHE_PREFIX + lang);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') o = parsed;
+      }
+    } catch (e) { /* ignore */ }
+    mtCache[lang] = o;
+    return o;
+  }
+
+  function mtGet(lang, body) {
+    var c = mtLoad(lang);
+    return Object.prototype.hasOwnProperty.call(c, body) && typeof c[body] === 'string' ? c[body] : null;
+  }
+
+  function mtPersist(lang) {
+    var c = mtCache[lang];
+    if (!c) return;
+    var keys = Object.keys(c), i;
+    if (keys.length > MT_MAX_ENTRIES) {
+      for (i = 0; i < keys.length - MT_MAX_ENTRIES + 500; i++) delete c[keys[i]];
+    }
+    try {
+      window.localStorage.setItem(MT_CACHE_PREFIX + lang, JSON.stringify(c));
+    } catch (e) {
+      // cuota llena: descarta la mitad más antigua y reintenta una vez
+      keys = Object.keys(c);
+      for (i = 0; i < keys.length / 2; i++) delete c[keys[i]];
+      try { window.localStorage.setItem(MT_CACHE_PREFIX + lang, JSON.stringify(c)); } catch (e2) { /* ignore */ }
+    }
+  }
+
+  function mtSaveNow() {
+    if (mtSaveTimer) { clearTimeout(mtSaveTimer); mtSaveTimer = null; }
+    for (var l in mtDirty) {
+      if (mtDirty[l]) { mtDirty[l] = false; mtPersist(l); }
+    }
+  }
+
+  function mtSet(lang, body, tr) {
+    if (body === '__proto__') return;
+    mtLoad(lang)[body] = tr;
+    mtDirty[lang] = true;
+    if (!mtSaveTimer) mtSaveTimer = setTimeout(mtSaveNow, 1500);
+  }
+
+  // --- Resolución: diccionario/regex (0 ms) -> caché -> pendiente de red ---
+  function resolve(orig, lang) {
+    var res = translateText(orig, lang);
+    if (res && res.key) return res;                 // coincidencia exacta del diccionario
+    if (!autoMT) return res;
+    var staticOut = res ? res.out : orig;
+    var ws = RE_WS.exec(orig);
+    var body = ws ? ws[2] : '';
+    if (!body || body.length > MT_MAX_CHARS || !looksSpanish(staticOut)) return res;
+    var hit = mtGet(lang, body);
+    if (hit) return { out: ws[1] + hit + ws[3], key: null };
+    return { out: staticOut, key: null, pendingMT: body };
+  }
+
+  // --- Cola de red con lotes suaves (debounced) ---
+  var mtQueue = Object.create(null);
+  var mtOrder = [];
+  var mtInflight = Object.create(null);
+  var mtFailed = Object.create(null);
+  var mtTimer = null;
+  var mtBusy = false;
+  var mtFailCount = 0;
+  var mtPausedUntil = 0;
+
+  function enqueue(lang, body, target) {
+    if (!autoMT) return;
+    var key = lang + '\u0001' + body;
+    var job = mtInflight[key] || mtQueue[key];
+    if (job) { job.targets.push(target); return; }
+    if (mtFailed[key]) return;
+    mtQueue[key] = { lang: lang, body: body, key: key, targets: [target] };
+    mtOrder.push(key);
+    scheduleMT(450);
+  }
+
+  function scheduleMT(delay) {
+    if (mtTimer || mtBusy) return;
+    mtTimer = setTimeout(runMT, delay);
+  }
+
+  function runMT() {
+    mtTimer = null;
+    var now = Date.now();
+    if (now < mtPausedUntil) { mtTimer = setTimeout(runMT, mtPausedUntil - now + 50); return; }
+    var keys = mtOrder.splice(0, 6);
+    if (!keys.length) return;
+    mtBusy = true;
+    var left = keys.length;
+
+    function finished() {
+      if (--left > 0) return;
+      mtBusy = false;
+      if (mtOrder.length) scheduleMT(700);
+    }
+
+    keys.forEach(function (key) {
+      var job = mtQueue[key];
+      delete mtQueue[key];
+      if (!job || job.lang !== currentLang) { finished(); return; } // idioma ya cambió: se re-encola luego si hace falta
+      mtInflight[key] = job;
+      requestTranslation(job).then(function (tr) {
+        mtFailCount = 0;
+        mtSet(job.lang, job.body, tr);
+        applyJob(job, tr);
+      }).catch(function (err) {
+        mtFailed[key] = true;
+        if (!(err && err.soft)) {
+          mtFailCount++;
+          if (mtFailCount >= 3) { mtFailCount = 0; mtPausedUntil = Date.now() + 5 * 60 * 1000; }
+        }
+      }).then(function () {
+        delete mtInflight[key];
+        finished();
+      });
+    });
+  }
+
+  function requestTranslation(job) {
+    var m = maskProtected(job.body);
+    if (!/[A-Za-z\u00C0-\u024F]{2}/.test(m.text.replace(/XQ\d+X/g, ''))) {
+      var e0 = new Error('nothing to translate'); e0.soft = true;
+      return Promise.reject(e0);
+    }
+    var url = MT_ENDPOINT + '?client=gtx&sl=es&tl=' + encodeURIComponent(job.lang) +
+      '&dt=t&q=' + encodeURIComponent(m.text);
+    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
+    return fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (timer) clearTimeout(timer);
+        if (!r.ok) throw new Error('http ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error('format');
+        var out = '', i;
+        for (i = 0; i < data[0].length; i++) {
+          if (data[0][i] && typeof data[0][i][0] === 'string') out += data[0][i][0];
+        }
+        if (!out.trim()) throw new Error('empty');
+        var restored = unmaskProtected(out, m.names);
+        if (restored === null) { var e1 = new Error('mask'); e1.soft = true; throw e1; }
+        return restored.trim();
+      });
+  }
+
+  // Aplica la traducción recibida a los nodos/atributos que la esperaban (una sola vez por nodo)
+  function applyJob(job, tr) {
+    if (job.lang !== currentLang) return;
+    applying = true;
+    try {
+      for (var i = 0; i < job.targets.length; i++) {
+        var t = job.targets[i], rec, ws, out;
+        if (t.node) {
+          rec = textRecords.get(t.node);
+          if (!rec || rec.orig !== t.orig || rec.lang !== job.lang) continue;
+          if (!t.node.isConnected || t.node.nodeValue !== rec.applied) continue;
+          ws = RE_WS.exec(rec.orig);
+          out = ws[1] + tr + ws[3];
+          t.node.nodeValue = out;
+          rec.applied = out;
+        } else if (t.el) {
+          var recs = attrRecords.get(t.el);
+          rec = recs && recs[t.attr];
+          if (!rec || rec.orig !== t.orig || rec.lang !== job.lang) continue;
+          if (!t.el.isConnected || t.el.getAttribute(t.attr) !== rec.applied) continue;
+          ws = RE_WS.exec(rec.orig);
+          out = ws[1] + tr + ws[3];
+          t.el.setAttribute(t.attr, out);
+          rec.applied = out;
+        }
+      }
+    } catch (e) { /* nunca romper el juego */ }
+    if (observer) observer.takeRecords();
+    applying = false;
+  }
+
+  /* ================================================================== *
    *  APLICACIÓN SOBRE EL DOM
    * ================================================================== */
   var textRecords = new WeakMap(); // Text -> { orig, applied, lang, key }
@@ -839,13 +1136,14 @@
     if (currentLang === 'es') {
       res = own ? { out: orig, key: rec.key } : translateExact(orig, 'es');
     } else {
-      res = translateText(orig, currentLang);
+      res = resolve(orig, currentLang);
     }
     if (!res) { if (rec) textRecords.delete(node); return; }
 
     trackProbe(node.parentElement, res.key);
     if (res.out !== cur) node.nodeValue = res.out;
     textRecords.set(node, { orig: orig, applied: res.out, lang: currentLang, key: res.key });
+    if (res.pendingMT) enqueue(currentLang, res.pendingMT, { node: node, orig: orig });
   }
 
   var ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'label', 'value'];
@@ -879,13 +1177,14 @@
     if (currentLang === 'es') {
       res = own ? { out: orig, key: rec.key } : translateExact(orig, 'es');
     } else {
-      res = translateText(orig, currentLang);
+      res = resolve(orig, currentLang);
     }
     if (!res) { if (rec) delete recs[attr]; return; }
 
     if (res.out !== cur) el.setAttribute(attr, res.out);
     if (!recs) { recs = {}; attrRecords.set(el, recs); }
     recs[attr] = { orig: orig, applied: res.out, lang: currentLang, key: res.key };
+    if (res.pendingMT) enqueue(currentLang, res.pendingMT, { el: el, attr: attr, orig: orig });
   }
 
   function applyElementAttrs(el) {
@@ -1131,6 +1430,7 @@
     if (LANGS.indexOf(lang) === -1) return currentLang;
     var changed = lang !== currentLang;
     currentLang = lang;
+    mtFailed = Object.create(null);
     try { window.localStorage.setItem(STORAGE_KEY, lang); } catch (e) { /* ignore */ }
     try { document.documentElement.setAttribute('lang', lang); } catch (e) { /* ignore */ }
     refreshPillState();
@@ -1145,7 +1445,7 @@
   function t(esText, lang) {
     lang = lang || currentLang;
     if (lang === 'es') return esText;
-    var res = translateText(String(esText), lang);
+    var res = resolve(String(esText), lang);
     return res ? res.out : esText;
   }
 
@@ -1194,7 +1494,20 @@
     addPhrases: addPhrases,
     addSkipSelector: addSkipSelector,
     addMenuSelector: addMenuSelector,
-    refresh: refresh
+    refresh: refresh,
+    autoTranslate: function (on) {
+      autoMT = !!on && typeof fetch === 'function';
+      if (autoMT) refresh();
+      return autoMT;
+    },
+    clearAutoCache: function () {
+      mtCache = { en: {}, pt: {} };
+      mtFailed = Object.create(null);
+      try {
+        window.localStorage.removeItem(MT_CACHE_PREFIX + 'en');
+        window.localStorage.removeItem(MT_CACHE_PREFIX + 'pt');
+      } catch (err) { /* ignore */ }
+    }
   };
 
   /* ================================================================== *
@@ -1207,6 +1520,8 @@
     startObserver();
     setInterval(updatePillVisibility, 500);
     window.addEventListener('resize', updatePillVisibility);
+    window.addEventListener('pagehide', mtSaveNow);
+    window.addEventListener('beforeunload', mtSaveNow);
     window.addEventListener('storage', function (ev) {
       if (ev.key === STORAGE_KEY && ev.newValue && LANGS.indexOf(ev.newValue) !== -1 && ev.newValue !== currentLang) {
         setLang(ev.newValue);
