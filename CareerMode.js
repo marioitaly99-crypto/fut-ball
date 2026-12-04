@@ -2929,9 +2929,69 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
   d.querySelectorAll('[data-load]').forEach(b=>b.onclick=()=>{const n=+b.dataset.load,ls=loadSave(n);if(ls){S=ls;openHub('next');flushModals()}else{alert('No se pudo cargar el Slot '+n+'.');renderSlots(d)}});
   d.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const n=+b.dataset.del,p=peekSlot(n);if(!confirm('¿Borrar el Slot '+n+(p?' ('+p.meta.club+')':'')+'? Se pierde la carrera y su Vitrina de trofeos.'))return;deleteSlot(n);renderSlots(d)});
  }
+
+ /* ------------------------------------------------------------------
+  Scroll táctil fluido (móvil): selector de slots + formulario de nueva carrera.
+  - CSS explícito (max-height 92dvh, overflow-y auto, touch-action pan-y, overscroll contain)
+  - Los touchstart/touchmove dentro de los paneles de Carrera NO llegan a los handlers
+    globales del juego (que hacen preventDefault y bloquean el deslizamiento).
+  ------------------------------------------------------------------ */
+ const TOUCH_SEL='#career-screen,#career-root,#cmCont,#career-hub-screen,#cmSub,#cmEnd,#cmChamp,#cmMarket,#cmTorneo';
+ function injectTouchCSS(){
+  let st=$('cmTouchCSS');
+  if(!st){st=document.createElement('style');st.id='cmTouchCSS';
+   st.textContent=`
+#career-screen,#career-root,#cmCont,#career-hub-screen,#cmSub,#cmEnd,#cmChamp,#cmMarket{touch-action:pan-y!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#career-root *,#cmCont *{touch-action:pan-y!important}
+#career-screen{overflow-y:auto!important;overflow-x:hidden!important;max-height:100vh;max-height:100dvh}
+#career-root{max-height:92vh;max-height:92dvh;overflow-y:auto!important;overflow-x:hidden!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 28px)}
+#career-root [id*="setup" i],#career-root [id*="modal" i],#career-root [class*="setup" i],#career-root [class*="modal" i],#career-root [id*="new" i][id*="career" i],#career-root form{max-height:92vh;max-height:92dvh;overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important}
+#career-root [class*="card" i],#career-root [class*="panel" i],#career-root [class*="screen" i]{touch-action:pan-y!important;-webkit-overflow-scrolling:touch}
+#cmCont{overflow:visible}
+#cmSub .cmCard,#cmEnd .cmCard,#cmChamp .cmCard,#cmMarket .mk{max-height:92vh;max-height:92dvh;overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important}
+@media (max-width:768px),(hover:none) and (pointer:coarse){
+ #career-root{max-height:92vh;max-height:92dvh;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 120px)!important}
+ #cmCont{padding:0 4px calc(env(safe-area-inset-bottom,0px) + 24px)!important;margin:0 0 10px!important}
+ #cmCont .cmSlH{font-size:.98rem!important;margin:2px 0 6px!important}
+ #cmCont .cmSlG{grid-template-columns:1fr!important;gap:10px!important}
+ #cmCont .cmSl{padding:10px 12px!important;gap:8px!important;border-radius:14px!important;min-height:0!important;margin:0!important}
+ #cmCont .cmSl.emp{min-height:92px!important;padding:12px!important}
+ #cmCont .cmSr{gap:10px!important}
+ #cmCont .cmSr .cmBd{width:42px!important;height:42px!important}
+ #cmCont .cmSr b{font-size:.9rem!important}
+ #cmCont .cmSr small{font-size:.7rem!important}
+ #cmCont .cmSb{gap:8px!important}
+ #cmCont .cmSb button{min-height:44px!important;padding:10px 8px!important;font-size:.84rem!important;touch-action:manipulation!important}
+ #cmCont+*,#cmCont~*{scroll-margin-bottom:120px}
+ #career-root button,#career-root select,#career-root input{touch-action:manipulation!important;min-height:40px}
+ #career-root>*:last-child{margin-bottom:calc(env(safe-area-inset-bottom,0px) + 40px)}
+ #career-root::after{content:"";display:block;height:calc(env(safe-area-inset-bottom,0px) + 60px);flex:none}
+}`;
+  }
+  document.head.appendChild(st); /* (re)anexar al final: gana en cascada a los demás estilos de Carrera */
+ }
+ let touchGuard=false;
+ function bindTouchGuard(){
+  if(touchGuard)return;touchGuard=true;
+  const stop=e=>{
+   try{const t=e.target;
+    if(t&&t.closest&&t.closest(TOUCH_SEL)){
+     /* no se llama preventDefault: el navegador conserva el scroll nativo; solo se corta la propagación a los handlers globales del juego */
+     e.stopPropagation();
+    }
+   }catch(er){}
+  };
+  document.addEventListener('touchstart',stop,{capture:true,passive:true});
+  document.addEventListener('touchmove',stop,{capture:true,passive:true});
+  ['career-screen','career-root','career-hub-screen'].forEach(id=>{
+   const el=$(id);if(!el||el.dataset.cmTg)return;el.dataset.cmTg='1';
+   el.addEventListener('touchstart',e=>e.stopPropagation(),{passive:true});
+   el.addEventListener('touchmove',e=>e.stopPropagation(),{passive:true});
+  });
+ }
  function injectContinue(){
   const root=$('career-root');if(!root)return;
-  injectSlotCSS();
+  injectSlotCSS();injectTouchCSS();bindTouchGuard();
   let d=$('cmCont');
   if(!d){d=document.createElement('div');d.id='cmCont';root.insertBefore(d,root.firstChild)}
   renderSlots(d);
@@ -2970,7 +3030,7 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  function restoreData(){if(window.LIGA_ARGENTINA_DATA!==D1&&D1)window.LIGA_ARGENTINA_DATA=D1}
  function removeLegacyDiv(){const el=$('cmDiv');if(el)el.remove()}
  function init(){
-  resetMatchFlags();injectCSS();injectStatsCSS();injectStartButton();ensureDom();wireGlobal();removeLegacyDiv();
+  resetMatchFlags();injectCSS();injectStatsCSS();injectTouchCSS();bindTouchGuard();injectStartButton();ensureDom();wireGlobal();removeLegacyDiv();
   hook('show',o=>function(id){if(id!=='career-screen')restoreData();return o.apply(this,arguments)});
   const hc=$('homeCareer');
   if(hc)hc.addEventListener('click',()=>{restoreData();setTimeout(()=>{injectContinue();removeLegacyDiv()},0)});
