@@ -2963,6 +2963,23 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  #cmCont .cmSb button{min-height:32px!important;padding:5px 6px!important;font-size:.7rem!important;touch-action:manipulation!important}
  #cmCont .cNote{display:none}
  #career-root button,#career-root select,#career-root input{touch-action:manipulation!important}
+}
+@media (max-height:550px),(pointer:coarse){
+ .cmCareerScreen,#career-screen{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;-webkit-overflow-scrolling:touch!important;touch-action:pan-y!important;overscroll-behavior:contain;box-sizing:border-box!important;padding:10px 12px 60px!important;justify-content:flex-start!important;align-items:stretch!important;align-content:flex-start!important}
+ .cmCareerScreen.active,#career-screen.active{display:block!important}
+ .cmCareerInner,#career-root{position:relative!important;display:block!important;width:100%!important;max-width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0 auto!important;overflow:visible!important;justify-content:flex-start!important;align-items:flex-start!important;touch-action:pan-y!important;padding-bottom:60px!important}
+ #cmCont{margin:0 0 6px!important;padding:0!important}
+ #cmCont .cmSlG{height:auto!important;gap:8px!important;padding:2px 2px 4px!important}
+ #cmCont .cmSl{flex:0 0 150px!important;min-width:140px!important;height:85px!important;max-height:85px!important;padding:5px 7px!important;gap:3px!important;overflow:hidden!important;border-radius:10px!important;justify-content:space-between!important}
+ #cmCont .cmSl.emp{height:85px!important;min-height:0!important;padding:5px 7px!important;gap:2px!important}
+ #cmCont .cmSn{font-size:.58rem!important;line-height:1!important}
+ #cmCont .cmSr{gap:5px!important;min-height:0!important}
+ #cmCont .cmSr .cmBd{width:26px!important;height:26px!important}
+ #cmCont .cmSr b{font-size:.7rem!important;line-height:1.05!important;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #cmCont .cmSr small{font-size:.55rem!important;line-height:1.1!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #cmCont .cmSr small:nth-of-type(n+3){display:none!important}
+ #cmCont .cmSb{flex-direction:row!important;gap:4px!important}
+ #cmCont .cmSb button{min-height:26px!important;height:26px!important;padding:2px 4px!important;font-size:.62rem!important;border-radius:8px!important;box-shadow:0 2px 0 rgba(0,0,0,.4)!important;white-space:nowrap}
 }`;
   }
   document.head.appendChild(st); /* (re)anexar al final: gana en cascada a los demás estilos de Carrera */
@@ -2972,28 +2989,50 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
    while(e&&e!==document.body&&e!==document.documentElement){e.classList.add('cmTouchHost');if(e.parentElement===document.body)break;e=e.parentElement}
   }catch(er){}
  }
+ /* Detecta en tiempo real la pantalla completa de Carrera: elemento visible con "INICIAR TEMPORADA" o "MODO CARRERA" (fuera de la portada) → sube hasta el hijo directo de <body> */
+ function detectCareerScreen(){
+  try{
+   const vis=el=>!!(el&&(el.offsetWidth||el.offsetHeight||(el.getClientRects&&el.getClientRects().length)));
+   const out=el=>el.closest&&el.closest('#screen-home,#homeCareer,#career-hub-screen,#menu');
+   let found=null;
+   const all=document.body?document.body.querySelectorAll('button,a,[role=button],h1,h2,h3,div,span,b,p'):[];
+   for(const el of all){
+    if(out(el)||!vis(el))continue;
+    const own=Array.from(el.childNodes).filter(n=>n.nodeType===3).map(n=>n.textContent).join(' ');
+    if(/INICIAR\s+TEMPORADA/i.test(own)||(el.tagName==='BUTTON'&&/INICIAR\s+TEMPORADA/i.test(el.textContent||''))){found=el;break}
+   }
+   if(!found)for(const el of all){
+    if(out(el)||!vis(el))continue;
+    const own=Array.from(el.childNodes).filter(n=>n.nodeType===3).map(n=>n.textContent).join(' ');
+    if(/MODO\s+CARRERA/i.test(own)){found=el;break}
+   }
+   if(!found){const r=$('career-root');if(r&&!out(r))found=r}
+   if(!found)return null;
+   let top=found;while(top.parentElement&&top.parentElement!==document.body)top=top.parentElement;
+   if(!top||top===document.body||top.id==='screen-home'||top.id==='career-hub-screen')return null;
+   document.querySelectorAll('.cmCareerScreen').forEach(x=>{if(x!==top)x.classList.remove('cmCareerScreen')});
+   document.querySelectorAll('.cmCareerInner').forEach(x=>x.classList.remove('cmCareerInner'));
+   top.classList.add('cmCareerScreen');
+   const inner=$('career-root')&&top.contains($('career-root'))?$('career-root'):(top.firstElementChild||null);
+   if(inner)inner.classList.add('cmCareerInner');
+   bindTouchGuard();
+   return top;
+  }catch(er){return null}
+ }
  let touchGuard=false;
+ function inCareerTouch(t){
+  try{return !!(t&&t.closest&&t.closest('.cmCareerScreen,'+TOUCH_SEL))}catch(er){return false}
+ }
  function bindTouchGuard(){
   if(touchGuard)return;touchGuard=true;
-  const stop=e=>{
-   try{const t=e.target;
-    if(t&&t.closest&&t.closest(TOUCH_SEL)){
-     /* no se llama preventDefault: el navegador conserva el scroll nativo; solo se corta la propagación a los handlers globales del juego */
-     e.stopPropagation();
-    }
-   }catch(er){}
-  };
-  document.addEventListener('touchstart',stop,{capture:true,passive:true});
-  document.addEventListener('touchmove',stop,{capture:true,passive:true});
-  ['career-screen','career-root','career-hub-screen'].forEach(id=>{
-   const el=$(id);if(!el||el.dataset.cmTg)return;el.dataset.cmTg='1';
-   el.addEventListener('touchstart',e=>e.stopPropagation(),{passive:true});
-   el.addEventListener('touchmove',e=>e.stopPropagation(),{passive:true});
-  });
+  /* Fase de captura sobre window: corta los handlers globales del juego (preventDefault) cuando el toque es dentro de Carrera. Sin preventDefault → el scroll nativo sigue. */
+  const stop=e=>{if(inCareerTouch(e.target)){e.stopImmediatePropagation()}};
+  window.addEventListener('touchstart',stop,{capture:true,passive:true});
+  window.addEventListener('touchmove',stop,{capture:true,passive:true});
  }
  function injectContinue(){
   const root=$('career-root');if(!root)return;
-  injectSlotCSS();injectTouchCSS();markTouchHosts();bindTouchGuard();
+  injectSlotCSS();injectTouchCSS();markTouchHosts();bindTouchGuard();detectCareerScreen();
   let d=$('cmCont');
   if(!d){d=document.createElement('div');d.id='cmCont';root.insertBefore(d,root.firstChild)}
   renderSlots(d);
@@ -3032,12 +3071,12 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  function restoreData(){if(window.LIGA_ARGENTINA_DATA!==D1&&D1)window.LIGA_ARGENTINA_DATA=D1}
  function removeLegacyDiv(){const el=$('cmDiv');if(el)el.remove()}
  function init(){
-  resetMatchFlags();injectCSS();injectStatsCSS();injectTouchCSS();markTouchHosts();bindTouchGuard();injectStartButton();ensureDom();wireGlobal();removeLegacyDiv();
-  hook('show',o=>function(id){if(id!=='career-screen')restoreData();return o.apply(this,arguments)});
+  resetMatchFlags();injectCSS();injectStatsCSS();injectTouchCSS();markTouchHosts();bindTouchGuard();detectCareerScreen();injectStartButton();ensureDom();wireGlobal();removeLegacyDiv();
+  hook('show',o=>function(id){if(id!=='career-screen')restoreData();const r=o.apply(this,arguments);if(id==='career-screen'){injectTouchCSS();markTouchHosts();detectCareerScreen();setTimeout(detectCareerScreen,60);setTimeout(detectCareerScreen,400)}return r});
   const hc=$('homeCareer');
-  if(hc)hc.addEventListener('click',()=>{restoreData();setTimeout(()=>{injectContinue();removeLegacyDiv()},0)});
+  if(hc)hc.addEventListener('click',()=>{restoreData();setTimeout(()=>{injectContinue();removeLegacyDiv();detectCareerScreen()},0);setTimeout(detectCareerScreen,250)});
   const root=$('career-root');
-  if(root)new MutationObserver(()=>{if(!$('cmCont'))injectContinue();removeLegacyDiv()}).observe(root,{childList:true});
+  if(root)new MutationObserver(()=>{if(!$('cmCont'))injectContinue();removeLegacyDiv();detectCareerScreen()}).observe(root,{childList:true,subtree:true});
   window.addEventListener('career:start',e=>{
    try{
     let n=PEND||firstEmpty();
@@ -3049,5 +3088,6 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
   });
   window.CAREER_MODE_API={getSeason:()=>S,getDivision:()=>S?S.division||'primera':(window.CAREER_DIVISION||'primera'),openHub,newSeason,_t:{buildFixture,stats,simKO,rounds15,applyStamina,stamF,clash,setS:v=>{S=v},userMatch,recordUser,simRest}};
  }
+ bindTouchGuard();
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
