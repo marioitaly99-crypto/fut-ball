@@ -2941,34 +2941,36 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
   let st=$('cmTouchCSS');
   if(!st){st=document.createElement('style');st.id='cmTouchCSS';
    st.textContent=`
-#career-screen,#career-root,#cmCont,#career-hub-screen,#cmSub,#cmEnd,#cmChamp,#cmMarket{touch-action:pan-y!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-#career-root *,#cmCont *{touch-action:pan-y!important}
-#career-screen{overflow-y:auto!important;overflow-x:hidden!important;max-height:100vh;max-height:100dvh}
-#career-root{max-height:92vh;max-height:92dvh;overflow-y:auto!important;overflow-x:hidden!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 28px)}
-#career-root [id*="setup" i],#career-root [id*="modal" i],#career-root [class*="setup" i],#career-root [class*="modal" i],#career-root [id*="new" i][id*="career" i],#career-root form{max-height:92vh;max-height:92dvh;overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important}
-#career-root [class*="card" i],#career-root [class*="panel" i],#career-root [class*="screen" i]{touch-action:pan-y!important;-webkit-overflow-scrolling:touch}
-#cmCont{overflow:visible}
-#cmSub .cmCard,#cmEnd .cmCard,#cmChamp .cmCard,#cmMarket .mk{max-height:92vh;max-height:92dvh;overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important}
-@media (max-width:768px),(hover:none) and (pointer:coarse){
- #career-root{max-height:92vh;max-height:92dvh;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 120px)!important}
- #cmCont{padding:0 4px calc(env(safe-area-inset-bottom,0px) + 24px)!important;margin:0 0 10px!important}
- #cmCont .cmSlH{font-size:.98rem!important;margin:2px 0 6px!important}
- #cmCont .cmSlG{grid-template-columns:1fr!important;gap:10px!important}
- #cmCont .cmSl{padding:10px 12px!important;gap:8px!important;border-radius:14px!important;min-height:0!important;margin:0!important}
- #cmCont .cmSl.emp{min-height:92px!important;padding:12px!important}
- #cmCont .cmSr{gap:10px!important}
- #cmCont .cmSr .cmBd{width:42px!important;height:42px!important}
- #cmCont .cmSr b{font-size:.9rem!important}
- #cmCont .cmSr small{font-size:.7rem!important}
- #cmCont .cmSb{gap:8px!important}
- #cmCont .cmSb button{min-height:44px!important;padding:10px 8px!important;font-size:.84rem!important;touch-action:manipulation!important}
- #cmCont+*,#cmCont~*{scroll-margin-bottom:120px}
- #career-root button,#career-root select,#career-root input{touch-action:manipulation!important;min-height:40px}
- #career-root>*:last-child{margin-bottom:calc(env(safe-area-inset-bottom,0px) + 40px)}
- #career-root::after{content:"";display:block;height:calc(env(safe-area-inset-bottom,0px) + 60px);flex:none}
+#career-screen,#career-root,.cmTouchHost,#cmCont,#career-hub-screen,#cmSub,#cmEnd,#cmChamp,#cmMarket{touch-action:pan-y!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#career-root *{touch-action:pan-y!important}
+#career-screen,#career-root,.cmTouchHost{box-sizing:border-box;height:100vh;height:100dvh;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 40px)}
+#career-root{height:auto;min-height:100%;overflow:visible!important}
+#cmCont{overflow:visible;max-height:none}
+#cmSub .cmCard,#cmEnd .cmCard,#cmChamp .cmCard,#cmMarket .mk{overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y!important}
+@media (max-width:900px),(max-height:520px),(hover:none) and (pointer:coarse){
+ #cmCont{padding:0 4px 8px!important;margin:0 0 6px!important}
+ #cmCont .cmSlH{font-size:.85rem!important;margin:0 0 4px!important}
+ #cmCont .cmSlG,#cmCont .cmSlG *{touch-action:pan-x pan-y!important}
+ #cmCont .cmSlG{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;gap:8px!important;padding:2px 2px 6px!important;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scroll-snap-type:x proximity}
+ #cmCont .cmSl{flex:0 0 150px!important;min-width:140px!important;padding:8px!important;gap:5px!important;border-radius:12px!important;min-height:0!important;margin:0!important;scroll-snap-align:start}
+ #cmCont .cmSl.emp{min-height:0!important;padding:8px!important}
+ #cmCont .cmSn{font-size:.62rem!important}
+ #cmCont .cmSr{gap:6px!important}
+ #cmCont .cmSr .cmBd{width:30px!important;height:30px!important}
+ #cmCont .cmSr b{font-size:.78rem!important}
+ #cmCont .cmSr small{font-size:.6rem!important;line-height:1.15!important}
+ #cmCont .cmSb{flex-direction:column!important;gap:4px!important}
+ #cmCont .cmSb button{min-height:32px!important;padding:5px 6px!important;font-size:.7rem!important;touch-action:manipulation!important}
+ #cmCont .cNote{display:none}
+ #career-root button,#career-root select,#career-root input{touch-action:manipulation!important}
 }`;
   }
   document.head.appendChild(st); /* (re)anexar al final: gana en cascada a los demás estilos de Carrera */
+ }
+ function markTouchHosts(){
+  try{const r=$('career-root');if(!r)return;let e=r.parentElement;
+   while(e&&e!==document.body&&e!==document.documentElement){e.classList.add('cmTouchHost');if(e.parentElement===document.body)break;e=e.parentElement}
+  }catch(er){}
  }
  let touchGuard=false;
  function bindTouchGuard(){
@@ -2991,7 +2993,7 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  }
  function injectContinue(){
   const root=$('career-root');if(!root)return;
-  injectSlotCSS();injectTouchCSS();bindTouchGuard();
+  injectSlotCSS();injectTouchCSS();markTouchHosts();bindTouchGuard();
   let d=$('cmCont');
   if(!d){d=document.createElement('div');d.id='cmCont';root.insertBefore(d,root.firstChild)}
   renderSlots(d);
@@ -3030,7 +3032,7 @@ body.careerOn.cmInGame.cmRed #cmSimRestBtn{background:linear-gradient(180deg,#f0
  function restoreData(){if(window.LIGA_ARGENTINA_DATA!==D1&&D1)window.LIGA_ARGENTINA_DATA=D1}
  function removeLegacyDiv(){const el=$('cmDiv');if(el)el.remove()}
  function init(){
-  resetMatchFlags();injectCSS();injectStatsCSS();injectTouchCSS();bindTouchGuard();injectStartButton();ensureDom();wireGlobal();removeLegacyDiv();
+  resetMatchFlags();injectCSS();injectStatsCSS();injectTouchCSS();markTouchHosts();bindTouchGuard();injectStartButton();ensureDom();wireGlobal();removeLegacyDiv();
   hook('show',o=>function(id){if(id!=='career-screen')restoreData();return o.apply(this,arguments)});
   const hc=$('homeCareer');
   if(hc)hc.addEventListener('click',()=>{restoreData();setTimeout(()=>{injectContinue();removeLegacyDiv()},0)});
