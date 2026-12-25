@@ -475,7 +475,7 @@ export class Renderer3D {
     const label = this._label(String(data.name ?? ''), red);
     this.scene.add(root, label);
     const p = { root, body, torso, legs, arms, label, red, name: data.name, team: data.team, number: data.number,
-      phase: 0, slide: 0, kick: 1, wasKicking: false, angle: red ? Math.PI / 2 : -Math.PI / 2 };
+      phase: 0, slide: 0, head: 0, kick: 1, wasKicking: false, angle: red ? Math.PI / 2 : -Math.PI / 2 };
     this._sizeLabel(p);
     return p;
   }
@@ -554,6 +554,17 @@ export class Renderer3D {
     });
     p.torso.rotation.x *= 1 - k;
     p.label.position.y = r * (3.5 - 1.6 * k);
+
+    // Cabezazo: salta y lanza el torso hacia adelante
+    p.head += ((d.isHeading ? 1 : 0) - p.head) * Math.min(1, dt * (d.isHeading ? 18 : 8));
+    if (p.head > 0.01) {
+      const j = p.head;
+      p.body.position.y += 1.1 * j;
+      p.body.rotation.x += 0.5 * j;
+      p.legs[0].rotation.x = mix(p.legs[0].rotation.x, 0.6, j);
+      p.legs[1].rotation.x = mix(p.legs[1].rotation.x, 0.9, j);
+      p.label.position.y += r * 1.1 * j;
+    }
   }
 
   _applyTheme(teams = this.teams, stadium = this.stadium) {
