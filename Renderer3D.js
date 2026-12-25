@@ -5,6 +5,7 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
  * options: velocityScale (60 si vx/vy son px/frame, 1 si son px/s), goalWidth, redTeam,
  *          teams, stadium, cameraZoom.
  * update(state): además de ball y players acepta
+ *   ball.z (altura), players[].isSliding, y en options: crossbarHeight,
  *   controlledId, focusPoint {x,y}, cameraZoom (px de pantalla por unidad de cancha; null = cancha entera),
  *   teams {red:{n,c1,c2,c3,st,shorts}, blue:{...}},
  *   stadium {enabled, seats:{n,c1,c2,c3}, sign, night}
@@ -18,6 +19,7 @@ export class Renderer3D {
     this.goalWidth = options.goalWidth ?? fieldHeight * 0.22;
     this.redTeam = options.redTeam;
     this.margin = fieldWidth * 0.06;
+    this.crossbar = options.crossbarHeight;
     this.cameraZoom = options.cameraZoom ?? null;
     this.teams = options.teams || {};
     this.stadium = options.stadium || {};
@@ -156,7 +158,7 @@ export class Renderer3D {
 
   _buildGoals() {
     const { W, H, goalWidth: gw } = this;
-    const depth = this.margin * 0.7, top = gw * 0.42, back = top * 0.7;
+    const depth = this.margin * 0.7, top = this.crossbar ?? gw * 0.42, back = top * 0.7;
     const r = Math.max(W * 0.0035, 1.5);
     const white = this._toon(0xffffff);
     const net = [];
@@ -329,7 +331,8 @@ export class Renderer3D {
     const outline = new THREE.Mesh(this.ball.geometry, this.outlineMat);
     outline.scale.setScalar(1.09);
     this.ball.add(outline);
-    this.ballShadow = this._mesh(this.scene, this.geo.disc, this.shadowMat, 1, 1, 1);
+    this.ballShadowMat = this.shadowMat.clone();
+    this.ballShadow = this._mesh(this.scene, this.geo.disc, this.ballShadowMat, 1, 1, 1);
     this.ballShadow.rotation.x = -Math.PI / 2;
     this.ballAxis = new THREE.Vector3();
   }
@@ -433,6 +436,7 @@ export class Renderer3D {
   _createPlayer(data) {
     const red = this._isRed(data.team);
     const root = new THREE.Group(), body = new THREE.Group();
+    body.rotation.order = 'YXZ'; // primero mira hacia un lado, después se inclina
     root.add(body);
     const shadow = this._mesh(root, this.geo.disc, this.shadowMat, 1, 1, 1, 0, 0.04, 0);
     shadow.rotation.x = -Math.PI / 2;
@@ -471,7 +475,7 @@ export class Renderer3D {
     const label = this._label(String(data.name ?? ''), red);
     this.scene.add(root, label);
     const p = { root, body, torso, legs, arms, label, red, name: data.name, team: data.team, number: data.number,
-      phase: 0, kick: 1, wasKicking: false, angle: red ? Math.PI / 2 : -Math.PI / 2 };
+      phase: 0, slide: 0, kick: 1, wasKicking: false, angle: red ? Math.PI / 2 : -Math.PI / 2 };
     this._sizeLabel(p);
     return p;
   }
@@ -502,8 +506,15 @@ export class Renderer3D {
     if (d.isKicking && !p.wasKicking) p.kick = 0;
     p.wasKicking = !!d.isKicking;
 
+    const sliding = !!d.isSliding;
+    if (sliding) p.kick = 1;
+    p.slide += ((sliding ? 1 : 0) - p.slide) * Math.min(1, dt * (sliding ? 16 : 7));
+    if (p.slide < 0.001) p.slide = 0;
+
     let target = p.angle;
-    if (p.kick < 1 && ball) target = Math.atan2(ball.x - d.x, ball.y - d.y);
+    if (sliding && speed > 1) target = Math.atan2(d.vx, d.vy);
+    else if (sliding) target = p.angle;
+    else if (p.kick < 1 && ball) target = Math.atan2(ball.x - d.x, ball.y - d.y);
     else if (moving) target = Math.atan2(d.vx, d.vy);
     const diff = Math.atan2(Math.sin(target - p.angle), Math.cos(target - p.angle));
     p.angle += diff * Math.min(1, dt * 14);
@@ -527,6 +538,22 @@ export class Renderer3D {
         : mix(-1.6, 0, (k - 0.55) / 0.45);
       p.torso.rotation.x = -0.18 * Math.sin(k * Math.PI);
     }
+
+    // Barrida: cae hacia atrás y de costado, una pierna estirada y la otra recogida
+    const k = p.slide, mix = THREE.MathUtils.lerp;
+    p.body.rotation.x = -1.3 * k;
+    p.body.rotation.z = 0.35 * k;
+    p.body.position.set(Math.sin(p.angle) * 1.1 * k, mix(p.body.position.y, 0.5, k), Math.cos(p.angle) * 1.1 * k);
+    p.legs[1].rotation.x = mix(p.legs[1].rotation.x, -0.3, k);
+    p.legs[0].rotation.x = mix(p.legs[0].rotation.x, 0.75, k);
+    p.legs[0].scale.y = 1 - 0.35 * k;
+    p.arms.forEach((arm, i) => {
+      const side = i ? 1 : -1;
+      arm.rotation.z = side * mix(0.35, 1.3, k);
+      arm.rotation.x = mix(arm.rotation.x, 0.3, k);
+    });
+    p.torso.rotation.x *= 1 - k;
+    p.label.position.y = r * (3.5 - 1.6 * k);
   }
 
   _applyTheme(teams = this.teams, stadium = this.stadium) {
@@ -619,10 +646,12 @@ export class Renderer3D {
     this.ball.visible = this.ballShadow.visible = !!ball;
     if (ball) {
       const r = ball.radius;
-      this.ball.position.set(ball.x, r, ball.y);
+      const z = Math.max(0, ball.z || 0), high = Math.min(1, z / (r * 16));
+      this.ball.position.set(ball.x, r + z, ball.y);
       this.ball.scale.setScalar(r);
       this.ballShadow.position.set(ball.x, 0.06 * r, ball.y);
-      this.ballShadow.scale.setScalar(r);
+      this.ballShadow.scale.setScalar(r * (1 - 0.4 * high));
+      this.ballShadowMat.opacity = 0.34 * (1 - 0.55 * high);
       const speed = Math.hypot(ball.vx, ball.vy);
       if (speed > 1e-4) {
         this.ballAxis.set(ball.vy, 0, -ball.vx).divideScalar(speed);
@@ -682,7 +711,7 @@ export class Renderer3D {
     this._disposeStadium();
     for (const id of [...this.players.keys()]) this._removePlayer(id);
     const items = new Set([...Object.values(this.geo), ...this.materials.values(), ...this.textures.values(),
-      this.outlineMat, this.shadowMat, this.ramp]);
+      this.outlineMat, this.shadowMat, this.ballShadowMat, this.ramp]);
     this.scene.traverse((o) => {
       if (o.geometry) items.add(o.geometry);
       if (o.material) [].concat(o.material).forEach((m) => items.add(m));
