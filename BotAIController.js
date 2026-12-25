@@ -75,15 +75,19 @@
       this.difficulty = DIFFICULTY[options.difficulty] ? options.difficulty : 'normal';
       this.rng = typeof options.rng === 'function' ? options.rng : Math.random;
       this._mem = new Map();
+      this._tick = 0;
+      this._chase = new Map();   // equipo → id del que presiona
+      this._flight = new Map();  // equipo → { id, x, y, until }: receptor del último pase
     }
 
     setDifficulty(level) {
       if (DIFFICULTY[level]) { this.difficulty = level; this._mem.clear(); }
     }
-    reset() { this._mem.clear(); }
+    reset() { this._mem.clear(); this._chase.clear(); this._flight.clear(); }
 
     /** Devuelve { [id]: {ix,iy,kick,slide} } para todos los jugadores con isBot. */
     update(gameState) {
+      this._tick++;
       const out = {};
       for (const p of gameState.players || []) if (p.isBot) out[p.id] = this.decide(p, gameState);
       return out;
@@ -125,9 +129,13 @@
       // Movimiento (ix, iy) recalculado en cada frame hacia el objetivo actual
       const ctx = this._buildCtx(bot, gs, mem);
       let dec = this._think(ctx.me, gs, ctx, cfg, mem, sp);
+      const info = dec.meta.info;
       dec = this.handleSuperpowers(bot, gs, dec);
+      if (info.isGK && !sp) this._keepInArea(ctx, dec);
       const charge = this._kickCharge(ctx, cfg, dec, sp);
-      return { ix: dec.ix, iy: dec.iy, kick: dec.kick, slide: dec.slide, charge };
+      if (dec.kick && dec.mateId != null && dec.to)
+        this._flight.set(ctx.me.team, { id: dec.mateId, x: dec.to.x, y: dec.to.y, until: this._tick + (dec.loft ? 55 : 35) });
+      return { ix: dec.ix, iy: dec.iy, kick: dec.kick, slide: dec.slide, charge, loft: dec.kick ? dec.loft || 0 : 0 };
     }
 
     /**
@@ -139,6 +147,7 @@
     _kickCharge(ctx, cfg, dec, sp) {
       if (!ctx.isRealistic || !dec || dec.kick !== true || sp) return 0;   // sin carga en jugadas a balón parado (el juego las ejecuta con tryKick)
       const me = ctx.me, ball = ctx.ball, W = ctx.W;
+      if (dec.loft && dec.to) return this._loftCharge(hyp(dec.to.x - ball.x, dec.to.y - ball.y), dec.loft);
       const dGoal = hyp(ball.x - ctx.oppX, ball.y - ctx.oppGoal.cy);
       if (ctx.specialHolderId != null && ctx.specialHolderId === me.id &&
           (dGoal < ctx.shootRange * 1.4 || this._shotTarget(ball.x, ball.y, ctx))) return 0.7;
@@ -146,7 +155,7 @@
       if (tag === 'shot' || tag === 'long-shot') return dGoal > W * 0.13 ? (cfg === DIFFICULTY.easy ? 0.85 : 0.68) : 0;
       if (tag === 'cross' || tag === 'clear') return 0.55;
       if ((tag === 'pass' || tag === 'gk-long' || tag === 'gk-short') && dec.to &&
-          hyp(dec.to.x - ball.x, dec.to.y - ball.y) > W * 0.24) return 0.55;
+          hyp(dec.to.x - ball.x, dec.to.y - ball.y) > W * 0.24) return 0.45;   // < 0.50: el juego no lo desvía al arco
       return 0;
     }
 
@@ -162,7 +171,8 @@
       const gb = gs.ball;
       const ball = { x: gb.x, y: gb.y, vx: gb.vx || 0, vy: gb.vy || 0, r: gb.r || W * 0.012 };
       const nz = (p) => ({ raw: p, id: p.id, team: p.team, x: p.x, y: p.y, vx: p.vx || 0, vy: p.vy || 0,
-        r: p.r || W * 0.018, isBot: !!p.isBot, frozen: !!p.frozen });
+        r: p.r || W * 0.018, isBot: !!p.isBot, frozen: !!p.frozen,
+        isGK: !!p.isGK, role: p.role || '', num: Number(p.num != null ? p.num : p.number) || 0, side: p.side || 0 });
 
       const me = nz(bot);
       me.isBot = true;
@@ -235,7 +245,7 @@
       let type = null;
       if (/kickoff|saqueinicial|saquedecentro/.test(t)) type = 'kickoff';
       else if (/corner|esquina/.test(t)) type = 'corner';
-      else if (/goalkick|saquedearco|saquearco|saquedemeta/.test(t)) type = 'goal_kick';
+      else if (/^arco$|goalkick|saquedearco|saquearco|saquedemeta/.test(t)) type = 'goal_kick';
       else if (/^out$|throw|lateral|^side/.test(t)) type = 'throw_in';
       else if (/free|libre|foul|falta/.test(t)) type = 'free_kick';
       else if (obj && sp.team != null && isPlaying(sp.team)) type = 'generic';
@@ -245,16 +255,42 @@
       return { type, team: obj ? sp.team : undefined, executorId: obj ? sp.executorId : undefined, botTake: obj ? !!sp.botTake : false };
     }
 
+    /** Arquero del equipo: isGK > rol 'arquero' > primer bot. Con un solo jugador no hay arquero fijo. */
+    _gkId(ctx) {
+      const team = [ctx.me].concat(ctx.mates);
+      if (team.length < 2) return null;
+      const k = team.find((p) => p.isGK) || team.find((p) => p.role === 'arquero');
+      if (k) return k.id;
+      return ctx.teamBots.length > 1 ? ctx.teamBots[0].id : null;
+    }
+
+    /** Reparte línea (DEF/MID/FWD) y carril a todos los de campo, según rol o dorsal. Igual para todos los bots. */
+    _plan(ctx) {
+      if (ctx.plan) return ctx.plan;
+      const gk = this._gkId(ctx);
+      const field = [ctx.me].concat(ctx.mates).filter((p) => p.id !== gk).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      const byRole = { defensor_central: 'DEF', lateral: 'DEF', mediocampista: 'MID', extremo: 'FWD', delantero: 'FWD' };
+      const byNum = { 2: 'DEF', 3: 'DEF', 4: 'DEF', 5: 'DEF', 6: 'MID', 8: 'MID', 10: 'MID', 7: 'FWD', 9: 'FWD', 11: 'FWD' };
+      const slots = new Map(), central = { DEF: [], MID: [], FWD: [] };
+      let wide = 0;
+      field.forEach((p, i) => {
+        const line = byRole[p.role] || byNum[p.num] || ['DEF', 'FWD', 'MID', 'DEF', 'MID'][i % 5];
+        const sl = { line, lane: 0 };
+        if (p.role === 'lateral' || p.role === 'extremo') sl.lane = (p.side || (wide++ % 2 ? 1 : -1)) * 0.32;
+        else central[line].push(sl);
+        slots.set(p.id, sl);
+      });
+      for (const list of Object.values(central)) list.forEach((sl, k) => { sl.lane = (k - (list.length - 1) / 2) * 0.28; });
+      return (ctx.plan = { gk, field, slots });
+    }
+
     _roleInfo(me, ctx) {
-      const tb = ctx.teamBots;
-      const idx = tb.indexOf(me);
-      const isGK = tb.length > 1 && idx === 0;
-      const solo = tb.length === 1;
-      const fieldBots = isGK ? tb.slice(1) : tb.slice();
+      const plan = this._plan(ctx);
+      const isGK = plan.gk === me.id;
+      const fieldBots = ctx.teamBots.filter((b) => b.id !== plan.gk);
       const fieldIdx = Math.max(0, fieldBots.indexOf(me));
-      const roles = fieldBots.length === 2 ? ['DEF', 'FWD'] : ['DEF', 'MID', 'FWD'];
-      const role = solo ? 'MID' : roles[fieldIdx % roles.length];
-      return { isGK, solo, role, fieldBots, fieldIdx };
+      const slot = plan.slots.get(me.id);
+      return { isGK, solo: ctx.teamBots.length === 1, role: slot ? slot.line : 'DEF', fieldBots, fieldIdx };
     }
 
     // -------------------------------------------------------------------------
@@ -553,89 +589,97 @@
     }
 
     // -------------------------------------------------------------------------
-    // Jugadores de campo
+    // Jugadores de campo: bloque por zonas + un solo hombre a la pelota + relevos
     // -------------------------------------------------------------------------
     _fieldPlayer(me, ctx, cfg, mem, info) {
       const ball = ctx.ball;
       const poss = this._possessor(ctx);
       const rivalHas = poss && poss.team !== me.team;
       const ourHas = poss && poss.team === me.team;
-      const fb = info.fieldBots;
+      if (poss === me) return this._withBall(me, ctx, cfg, mem, info);
 
-      // Bloque bajo: con sesgo defensivo y la pelota lejos de nuestro arco, los DEF no salen a presionar/buscar
-      const lowBlock = ctx.tacticBias < -0.05 && ctx.depth(ball.x) > ctx.W * 0.58 && fb.length > 1;
-      const roleAt = (i) => (fb.length === 2 ? (i % 2 ? 'FWD' : 'DEF') : ['DEF', 'MID', 'FWD'][i % 3]);
-      const cand = lowBlock ? fb.filter((b, i) => roleAt(i) !== 'DEF') : fb;
-      const pool = cand.length ? cand : fb;
-      const meHeld = lowBlock && info.role === 'DEF';
-
-      // Quién presiona (más cercano al poseedor rival) / quién busca la pelota
-      if (rivalHas) {
-        let pr = null, bd = 1e9;
-        for (const b of pool) { const d = hyp(b.x - poss.x, b.y - poss.y); if (d < bd) { bd = d; pr = b; } }
-        if (pr === me && !meHeld) return this._press(me, ctx, cfg, mem, poss);
-
-        // Escalonamiento: 2.º hombre de cobertura (DEF/MID más cercano al punto medio poss ↔ nuestro arco)
-        const pwCharge = ctx.powerHolderId != null && ctx.powerHolderId === poss.id;
-        if (cfg !== DIFFICULTY.easy && (ctx.depth(poss.x) < ctx.W * 0.62 || pwCharge)) {
-          const mx = (poss.x + ctx.ownX) / 2, my = (poss.y + ctx.ownGoal.cy) / 2;
-          let cover = null, cd = 1e9;
-          fb.forEach((b, i) => {
-            if (b === pr || (roleAt(i) !== 'DEF' && roleAt(i) !== 'MID')) return;
-            const d = hyp(b.x - mx, b.y - my);
-            if (d < cd) { cd = d; cover = b; }
-          });
-          if (cover === me) {
-            const p = this._clampField(ctx, poss.x + (ctx.ownX - poss.x) * 0.32, poss.y + (ctx.ownGoal.cy - poss.y) * 0.28);
-            if (ctx.depth(poss.x) < ctx.W * 0.36 || pwCharge) {       // zona de tiro: lo encima a máxima velocidad
-              const s = this._steer(me, p.x, p.y, ctx, { arrive: false });
-              return mk(s.ix, s.iy, false, false, { target: p, positional: true, tag: 'cover' });
-            }
-            return this._goTo(me, p.x, p.y, ctx, { tag: 'cover', role: info.role });
-          }
-        }
-      } else {
-        const tb = this._predBall(ctx, 6);
-        let ch = null, bd = 1e9;
-        for (const b of pool) { const d = hyp(b.x - tb.x, b.y - tb.y); if (d < bd) { bd = d; ch = b; } }
-        const humanNear = ctx.mates.some((m) => !m.isBot && hyp(m.x - ball.x, m.y - ball.y) < bd * 0.7);
-        if (ch === me && !meHeld && !humanNear && (!ourHas || poss === me)) return this._withBall(me, ctx, cfg, mem, info);
+      let fl = this._flight.get(me.team);
+      if (fl && (rivalHas || this._tick > fl.until)) { this._flight.delete(me.team); fl = null; }
+      if (fl && fl.id === me.id) {                       // soy el receptor: ataco la caída / el pase
+        if (hyp(me.x - ball.x, me.y - ball.y) < (me.r + ball.r) * 3) return this._withBall(me, ctx, cfg, mem, info);
+        const s = this._steer(me, fl.x, fl.y, ctx, { arrive: true, slowR: ctx.W * 0.04 });
+        return mk(s.ix, s.iy, false, false, { target: { x: fl.x, y: fl.y }, positional: true, tag: 'receive' });
       }
 
-      // Sin pelota
-      const attacking = ourHas || (!poss && ctx.depth(ball.x) > ctx.W * 0.5);
-      const spot = attacking ? this._supportSpot(me, ctx, info) : this._defendSpot(me, ctx, info);
+      const chaser = this._chaser(ctx, rivalHas ? poss : this._predBall(ctx, 8), me.team);
+      if (chaser === me.id) {
+        if (rivalHas) return this._press(me, ctx, cfg, mem, poss);
+        const d = hyp(me.x - ball.x, me.y - ball.y);
+        const humanNear = ctx.mates.some((m) => !m.isBot && hyp(m.x - ball.x, m.y - ball.y) < d * 0.7);
+        if (!ourHas && !fl && !humanNear) return this._withBall(me, ctx, cfg, mem, info);
+      }
+
+      const attacking = ourHas || !!fl || (!poss && ctx.depth(ball.x) > ctx.W * 0.5);
+      let spot = this._relief(ctx, attacking, chaser).get(me.id) ||
+        (attacking ? this._supportSpot(me, ctx, info) : this._defendSpot(me, ctx, info));
+      for (const m of ctx.mates) {                       // no amontonarse
+        const d = hyp(spot.x - m.x, spot.y - m.y), min = ctx.W * 0.07;
+        if (d < min) { const v = norm(spot.x - m.x, spot.y - m.y); spot = { x: spot.x + v.x * (min - d), y: spot.y + v.y * (min - d) }; }
+      }
       return this._goTo(me, spot.x, spot.y, ctx, { role: info.role });
     }
 
-    /** Defensa: cierra la línea de tiro entre la pelota y el arco según su rol. */
-    _defendSpot(me, ctx, info) {
-      const W = ctx.W, H = ctx.H;
-      const pb = this._predBall(ctx, 8);
-      const bd = Math.max(ctx.depth(pb.x), W * 0.05);
-      let d;
-      if (info.role === 'DEF') d = W * 0.14 + bd * 0.15;
-      else if (info.role === 'MID') d = W * 0.25 + bd * 0.30;
-      else d = W * 0.38 + bd * 0.40;
-      d += ctx.tacticBias * W * 0.7;
-      d = Math.max(W * 0.04, Math.min(d, bd + W * 0.05, W * 0.6));
-      const spread = (info.fieldIdx % 2 ? 1 : -1) * H * 0.07 * (info.role === 'MID' ? 1 : 1.4);
-      const y = ctx.cy + (pb.y - ctx.cy) * clamp(d / bd, 0, 1) + spread;
-      return this._clampField(ctx, ctx.unDepth(d), y);
+    /** El bot de campo más cercano; solo cambia si otro está claramente mejor (evita titubeos). */
+    _chaser(ctx, pt, team) {
+      let best = null, bd = 1e9;
+      const prev = this._chase.get(team);
+      for (const p of this._plan(ctx).field) {
+        if (!p.isBot || p.frozen) continue;
+        const d = hyp(p.x - pt.x, p.y - pt.y) * (p.id === prev ? 0.82 : 1);
+        if (d < bd) { bd = d; best = p.id; }
+      }
+      this._chase.set(team, best);
+      return best;
     }
 
-    /** Ataque sin pelota: se desmarca abriendo la cancha hacia el lado opuesto de la pelota. */
-    _supportSpot(me, ctx, info) {
-      const W = ctx.W, H = ctx.H;
-      const bd = ctx.depth(ctx.ball.x);
-      let d;
-      if (info.role === 'FWD') d = clamp(Math.max(bd + W * 0.12, W * 0.62), 0, W * 0.86);
-      else if (info.role === 'MID') d = clamp(bd + W * 0.05, W * 0.25, W * 0.8);
-      else d = clamp(bd - W * 0.22, W * 0.12, W * 0.6);
-      d = clamp(d + ctx.tacticBias * W * 0.7, W * 0.08, W * 0.9);
-      const side = ctx.ball.y >= ctx.cy ? -1 : 1;
-      const by = ctx.cy + side * H * (info.role === 'MID' ? 0.18 : 0.22);
-      return this._openSpot(ctx, me, ctx.unDepth(d), by, H * 0.12);
+    /** Si un DEF/MID salió a presionar o subió, el compañero más próximo ocupa su hueco. */
+    _relief(ctx, attacking, chaser) {
+      const plan = this._plan(ctx), W = ctx.W;
+      const zone = (p) => this._zoneSpot(ctx, plan.slots.get(p.id), attacking);
+      const out = (p) => p.id === chaser || ctx.depth(p.x) > ctx.depth(zone(p).x) + W * 0.2;
+      const covers = new Map();
+      for (const line of ['DEF', 'MID']) {
+        for (const h of plan.field) {
+          if (plan.slots.get(h.id).line !== line || !out(h)) continue;
+          const hole = zone(h);
+          let best = null, bd = 1e9;
+          for (const p of plan.field) {
+            const l = plan.slots.get(p.id).line;
+            if (p === h || !p.isBot || p.frozen || covers.has(p.id) || out(p) || (line === 'MID' && l === 'DEF')) continue;
+            const d = hyp(p.x - hole.x, p.y - hole.y) + (l === line ? W * 0.08 : 0);
+            if (d < bd) { bd = d; best = p; }
+          }
+          if (best) covers.set(best.id, hole);
+        }
+      }
+      return covers;
+    }
+
+    /** Zona de cada puesto: el bloque sube, baja y bascula con la pelota. */
+    _zoneSpot(ctx, slot, attacking) {
+      const W = ctx.W, H = ctx.H, b = this._predBall(ctx, 8);
+      const f = clamp(ctx.depth(b.x) / W, 0, 1);
+      const L = { DEF: [0.11, 0.46, 0.08, 0.60], MID: [0.24, 0.52, 0.18, 0.76], FWD: [0.46, 0.44, 0.42, 0.88] }[slot.line];
+      const d = clamp(L[0] + L[1] * f + (attacking ? 0.05 : -0.04) + ctx.tacticBias * 0.6, L[2], L[3]);
+      const y = ctx.cy + slot.lane * H * (attacking ? 1.15 : 0.75) + (b.y - ctx.cy) * (attacking ? 0.22 : 0.4);
+      return this._clampField(ctx, ctx.unDepth(d * W), y);
+    }
+
+    _defendSpot(me, ctx) { return this._zoneSpot(ctx, this._plan(ctx).slots.get(me.id), false); }
+
+    _supportSpot(me, ctx) {
+      const slot = this._plan(ctx).slots.get(me.id), ball = ctx.ball, W = ctx.W, H = ctx.H;
+      const wideBall = Math.abs(ball.y - ctx.cy) > H * 0.24 && ctx.depth(ball.x) > W * 0.62;
+      const side = ball.y >= ctx.cy ? 1 : -1;
+      if (wideBall && slot.line === 'FWD' && slot.lane * side <= 0.05)   // pelota en banda: atacar el área para el centro
+        return this._clampField(ctx, ctx.unDepth(W * 0.87), ctx.cy + (slot.lane ? -side : side * 0.3) * H * 0.11);
+      const z = this._zoneSpot(ctx, slot, true);
+      return slot.line === 'DEF' ? z : this._openSpot(ctx, me, z.x, z.y, H * 0.08);
     }
 
     /** Presión: el más cercano al poseedor rival embiste la pelota (sin rodeos); barrida en Realista. */
@@ -672,27 +716,36 @@
       const side = ball.y >= cy ? 1 : -1;
       const spHold = ctx.specialHolderId != null && ctx.specialHolderId === me.id;   // Special Shot activo: remata de inmediato
 
+      const inOwnArea = bd < ctx.box.depth * 1.15 && Math.abs(ball.y - ctx.ownGoal.cy) < ctx.box.halfH * 1.15;
+      let loft = 0, mateId = null;   // altura y receptor de la acción evaluada
+
       const A = {
         shot: () => (dGoal < Math.max(ctx.shootRange * (1 + ctx.tacticBias * 0.9) * cfg.shootMul, spHold ? ctx.shootRange * 1.4 : 0) ? this._shotTarget(ball.x, ball.y, ctx, mem) : null),
         cross: () => {
-          if (!(Math.abs(ball.y - cy) > H * 0.30 && Math.abs(ball.x - ctx.oppX) < W * 0.22)) return null;
-          const hr = this._humanRunner(ctx);                                // humano de su equipo entrando al área: centro a su desmarque
-          return hr ? this._leadPoint(hr, ctx, cfg) : { x: ctx.unDepth(W * 0.88), y: cy };
+          if (!(Math.abs(ball.y - cy) > H * 0.24 && bd > W * 0.70)) return null;
+          let best = null, bs = -1e9;
+          for (const m of ctx.mates) {
+            const entering = ctx.depth(m.x) > W * 0.76 || (ctx.depth(m.x) > W * 0.66 && m.vx * ctx.dir > 0);
+            if (m.frozen || !entering || Math.abs(m.y - cy) > H * 0.30) continue;
+            const s = Math.min(this._nearestDist(ctx.rivals, m), W * 0.15) + (m.isBot ? 0 : W * 0.05);
+            if (s > bs) { bs = s; best = m; }
+          }
+          if (!best) return null;
+          loft = 6; mateId = best.id;
+          return this._clampField(ctx, best.x + best.vx * 18, best.y + best.vy * 18);
         },
-        clear: () => (bd < W * 0.18 && pressured ? { x: ctx.unDepth(W * 0.5), y: cy + side * H * 0.48 } : null),
+        clear: () => {
+          if (!(inOwnArea && rivalD < ctx.pressR * 1.4)) return null;
+          loft = 5.5;
+          return { x: ctx.unDepth(W * 0.55), y: cy + side * H * 0.48 };
+        },
         pass: () => {
-          // Humano de SU equipo libre o acompañando el ataque: pase automático sin esperar a que presionen
-          const hp = this._bestPass(me, ctx, cfg, ball.x, ball.y, { onlyHumans: true, minProgress: -W * 0.18, prefer: mem.passMate });
-          if (hp && (hp.free >= W * 0.10 || hp.prog >= -W * 0.04)) { mem.passMate = hp.mate.id; return hp.target; }
-          // Circulación: normal/hard dan pases progresivos con presión moderada si hay un compañero libre bien adelantado
-          const smart = cfg.smartPass && rivalD < ctx.pressR * 1.8;
-          const mod = !pressured && !smart && cfg !== DIFFICULTY.easy && rivalD < ctx.pressR * 2.2;
-          if (!pressured && !smart && !mod) return null;
-          if ((pressured || mod) && !mem.passRoll) return null;              // easy a veces no ve el pase
-          const p = this._bestPass(me, ctx, cfg, ball.x, ball.y,
-            { minProgress: pressured ? -W * 0.05 : (mod ? W * 0.08 : W * 0.12), minFree: mod ? W * 0.09 : null, prefer: mem.passMate });
+          if (!mem.passRoll && !pressured) return null;               // en fácil no siempre lo ve
+          // Primero hacia adelante; con presión también vale un apoyo lateral o atrás
+          const p = this._bestPass(me, ctx, cfg, ball.x, ball.y, { minProgress: W * 0.06, minFree: W * 0.09, prefer: mem.passMate }) ||
+            (pressured ? this._bestPass(me, ctx, cfg, ball.x, ball.y, { minProgress: -W * 0.22, prefer: mem.passMate }) : null);
           if (!p) return null;
-          mem.passMate = p.mate.id;
+          mem.passMate = mateId = p.mate.id;
           return p.target;
         },
         wall: () => {
@@ -705,19 +758,24 @@
         forward: () => (pressured && rivalD < (me.r + ball.r) * 2.2 ? { x: ctx.oppX, y: ctx.oppGoal.cy } : null),
         dribble: () => this._dribbleTarget(ctx)
       };
-      const order = ['shot', 'cross', 'clear', 'pass', 'wall', 'forward', 'dribble'];
+      const order = ['clear', 'shot', 'cross', 'pass', 'wall', 'forward', 'dribble'];
 
       let pick = null;
       for (const t of order) { const tg = A[t](); if (tg) { pick = { tag: t, target: tg }; break; } }
       // Compromiso: mantiene la acción elegida durante el tiempo de reacción (salvo que aparezca un remate)
-      if (mem.act && mem.act !== 'dribble' && mem.age < mem.actUntil && pick.tag !== 'shot' && mem.act !== pick.tag) {
+      if (mem.act && mem.act !== 'dribble' && mem.age < mem.actUntil && pick.tag !== 'shot' && pick.tag !== 'clear' && mem.act !== pick.tag) {
         const tg = A[mem.act]();
         if (tg) pick = { tag: mem.act, target: tg };
       }
       if (mem.act !== pick.tag) { mem.act = pick.tag; mem.actUntil = mem.age + mem.reactTicks; }
 
+      loft = 0; mateId = null;
+      A[pick.tag]();   // deja loft / mateId correspondientes a la acción elegida
       const o = pick.tag === 'dribble' ? { kick: false, soft: true } : { kick: true };
-      return this._strike(me, pick.target, ctx, cfg, mem, o, pick.tag);
+      const r = this._strike(me, pick.target, ctx, cfg, mem, o, pick.tag);
+      if (pick.tag === 'cross' || pick.tag === 'clear') r.meta.loft = loft;
+      if (pick.tag === 'cross' || pick.tag === 'pass') r.meta.mateId = mateId;
+      return r;
     }
 
     _dribbleTarget(ctx) {
@@ -864,30 +922,53 @@
       return { x: ctx.unDepth(W * 0.38), y: ctx.cy + side * (H * 0.5 - H * 0.03) };
     }
 
-    _gkDistribute(me, ctx, cfg, mem) {
-      const ball = ctx.ball, W = ctx.W;
-      const pressure = Math.min(this._nearestDist(ctx.rivals, me), this._nearestDist(ctx.rivals, ball)) < W * 0.10;
-      const defenders = [], forwards = [];
-      for (const m of ctx.mates) (ctx.depth(m.x) < W * 0.45 ? defenders : forwards).push(m);
-      const savedMates = ctx.mates;
-
-      // 1) Pase corto a defensor libre
-      ctx.mates = defenders;
-      const shortP = this._bestPass(me, ctx, cfg, ball.x, ball.y, { noThrough: true });
-      if (shortP) { ctx.mates = savedMates; return this._strike(me, shortP.target, ctx, cfg, mem, { kick: true }, 'gk-short'); }
-      // 2) Pase largo a mediocampista/delantero libre
-      ctx.mates = forwards;
-      const longP = this._bestPass(me, ctx, cfg, ball.x, ball.y, {});
-      ctx.mates = savedMates;
-      if (longP) return this._strike(me, longP.target, ctx, cfg, mem, { kick: true }, 'gk-long');
-
-      // 3) Despeje de emergencia (o espera breve si no hay presión)
-      if (mem.gkHold < 0) mem.gkHold = mem.age;
-      if (pressure || mem.age - mem.gkHold > 100) {
-        return this._strike(me, this._gkClearTarget(me, ctx), ctx, cfg, mem, { kick: true }, 'gk-emergency');
+    /** Salida del arquero: corto a un defensor libre; si están marcados, pelotazo alto a mitad de cancha. */
+    _gkPick(me, ctx, cfg) {
+      const ball = ctx.ball, W = ctx.W, all = ctx.mates;
+      ctx.mates = all.filter((m) => ctx.depth(m.x) < W * 0.40);
+      const short = this._bestPass(me, ctx, cfg, ball.x, ball.y, { noThrough: true, minFree: W * 0.11 });
+      ctx.mates = all;
+      if (short) return { target: short.target, id: short.mate.id, loft: 0 };
+      let best = null, bs = -1e9;
+      for (const m of all) {
+        const d = ctx.depth(m.x), free = this._nearestDist(ctx.rivals, m);
+        if (m.frozen || d < W * 0.34 || d > W * 0.82 || free < W * 0.06) continue;
+        const s = Math.min(free, W * 0.2) - Math.abs(d - W * 0.55) * 0.3;
+        if (s > bs) { bs = s; best = m; }
       }
-      const dv = norm(this._gkClearTarget(me, ctx).x - ball.x, this._gkClearTarget(me, ctx).y - ball.y);
-      return this._goTo(me, ball.x - dv.x * (me.r + ball.r + ctx.gap * 2), ball.y - dv.y * (me.r + ball.r + ctx.gap * 2), ctx, { tag: 'gk-wait' });
+      return best ? { target: this._clampField(ctx, best.x + best.vx * 20, best.y + best.vy * 20), id: best.id, loft: 7.2 } : null;
+    }
+
+    _gkDistribute(me, ctx, cfg, mem) {
+      const ball = ctx.ball;
+      const pressure = Math.min(this._nearestDist(ctx.rivals, me), this._nearestDist(ctx.rivals, ball)) < ctx.W * 0.10;
+      const pick = this._gkPick(me, ctx, cfg);
+      if (mem.gkHold < 0) mem.gkHold = mem.age;
+      const clear = !pick && (pressure || mem.age - mem.gkHold > 100);
+      const target = pick ? pick.target : this._gkClearTarget(me, ctx);
+      if (pick || clear) {
+        const r = this._strike(me, target, ctx, cfg, mem, { kick: true }, clear ? 'clear' : pick.loft ? 'gk-long' : 'gk-short');
+        r.meta.loft = clear ? 6.5 : pick.loft;
+        if (pick) r.meta.mateId = pick.id;
+        return r;
+      }
+      const dv = norm(target.x - ball.x, target.y - ball.y), k = me.r + ball.r + ctx.gap * 2;
+      return this._goTo(me, ball.x - dv.x * k, ball.y - dv.y * k, ctx, { tag: 'gk-wait' });
+    }
+
+    /** El arquero nunca sale de su área. */
+    _keepInArea(ctx, dec) {
+      const me = ctx.me, box = ctx.box, off = me.y - ctx.ownGoal.cy;
+      if (ctx.depth(me.x) > box.depth * 0.92 && dec.ix * ctx.dir > -0.5) { dec.ix = -ctx.dir; dec.slide = false; }
+      if (Math.abs(off) > box.halfH && dec.iy * Math.sign(off) > -0.5) { dec.iy = -Math.sign(off); dec.slide = false; }
+    }
+
+    /** Carga (0..1) para que un balón alto caiga a `dist` (inversa de la fuerza de chargedShot en index.html). */
+    _loftCharge(dist, vz) {
+      const frames = 2 * vz / 0.32;                                     // tiempo en el aire con GRAV = 0.32
+      const m = dist / (((1 - Math.pow(0.99, frames)) / 0.01) * 1.1) / 9; // KS = 9
+      const c = m < 0.95 ? (m - 0.75) / 0.65 : 0.3 + 0.7 * Math.pow((m - 0.95) / 1.6, 1 / 1.35);
+      return clamp(c, 0.15, 0.76);                                       // sin entrar en la zona de desvío
     }
 
     // -------------------------------------------------------------------------
@@ -918,11 +999,11 @@
           const c = team.find((p) => p.id === sp.executorId) || null;
           if (c && !(bt && !c.isBot)) exec = c;                             // botTake=true: solo vale si es un bot
         }
-        if (!exec && sp.type === 'goal_kick') exec = ctx.teamBots[0];
+        if (!exec && sp.type === 'goal_kick') exec = ctx.teamBots.find((b) => b.id === this._plan(ctx).gk) || ctx.teamBots[0];
         if (!exec && sp.type === 'throw_in') exec = nearest(team);          // lateral: el más cercano; si es humano, los bots NO sacan
         if (!exec) {                                                        // el bot más cercano a la pelota
           let bd = 1e9;
-          for (const b of ctx.teamBots) { const d = hyp(b.x - ball.x, b.y - ball.y); if (d < bd) { bd = d; exec = b; } }
+          for (const b of (info.fieldBots.length ? info.fieldBots : ctx.teamBots)) { const d = hyp(b.x - ball.x, b.y - ball.y); if (d < bd) { bd = d; exec = b; } }
           if (!sp.botTake) {                                                // "Que lo ejecute otro pateador" (Carrera): sin override humano
             for (const m of ctx.mates) {                                    // un humano claramente encima de la pelota la saca él
               if (m.isBot || m.frozen) continue;
@@ -992,7 +1073,7 @@
       if (sp.type === 'corner') t = this._spCornerTarget(me, ctx, cfg, mem, sp);
       else {
         if (sp.type === 'free_kick' && dGoal < ctx.shootRange * 0.9) t = this._shotTarget(ball.x, ball.y, ctx, mem);
-        if (!t && sp.type === 'goal_kick') { const p = this._bestPass(me, ctx, cfg, ball.x, ball.y, {}); if (p) t = p.target; }
+        if (!t && sp.type === 'goal_kick') { const p = this._gkPick(me, ctx, cfg); if (p) t = p.target; }
         if (!t) {
           const ln = this._spLineN(ctx, ball);
           let pool;
@@ -1255,7 +1336,8 @@
       if (bot && bot.frozen) return ZERO;
       const meta = decision.meta || {};
       const out = { ix: decision.ix || 0, iy: decision.iy || 0, kick: !!decision.kick, slide: !!decision.slide,
-        tag: meta.tag, to: meta.strike && meta.strike.target };           // tag / destino: los usa _kickCharge
+        tag: meta.tag, to: meta.strike && meta.strike.target,
+        loft: meta.loft || 0, mateId: meta.mateId };           // tag / destino: los usa _kickCharge
       const ctx = meta.ctx;
       let ev = gameState && gameState.activePowerEvent;
       const evObj = ev && typeof ev === 'object' ? ev : null;
@@ -1292,7 +1374,7 @@
         case 'fire_ball': {                                       // tiros desde mitad de cancha
           const far = ctx.shootRange * 1.7;
           const dGoal = hyp(ball.x - ctx.oppX, ball.y - ctx.oppGoal.cy);
-          if (meta.hasBall && !decision.kick && !(meta.tag && String(meta.tag).indexOf('sp-') === 0) && dGoal < far && dGoal >= ctx.shootRange * 0.9 && this._bearsToward(ctx)) {
+          if (!meta.info.isGK && meta.hasBall && !decision.kick && !(meta.tag && String(meta.tag).indexOf('sp-') === 0) && dGoal < far && dGoal >= ctx.shootRange * 0.9 && this._bearsToward(ctx)) {
             const shot = this._shotTarget(ball.x, ball.y, ctx);
             if (shot) {
               const r = this._strike(me, shot, ctx, cfg, mem, { kick: true }, 'long-shot');
@@ -1306,7 +1388,7 @@
             ? (evObj.magnetId != null ? evObj.magnetId : evObj.playerId)
             : (gameState.magnetId != null ? gameState.magnetId : gameState.magnetPlayerId);
           if (mid == null) return finish(out);
-          if (mid === me.id) {                                    // soy el imán: directo al área rival
+          if (mid === me.id && !meta.info.isGK) {                                    // soy el imán: directo al área rival
             const s = this._steer(me, ctx.oppX - ctx.dir * W * 0.06, ctx.oppGoal.cy, ctx, { arrive: false, dead: 1 });
             const shotOk = meta.tag === 'shot';
             return finish({ ix: s.ix, iy: s.iy, kick: shotOk ? out.kick : false, slide: false });
