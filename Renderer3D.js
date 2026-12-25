@@ -9,6 +9,10 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
  *   controlledId, focusPoint {x,y}, cameraZoom (px de pantalla por unidad de cancha; null = cancha entera),
  *   teams {red:{n,c1,c2,c3,st,shorts}, blue:{...}},
  *   stadium {enabled, seats:{n,c1,c2,c3}, sign, night}
+ * Arqueros (players[].isGK === true o number === 1):
+ *   inBox, isSprinting?, maxSpeed? (mismas unidades que vx/vy), isDiving,
+ *   diveZ (altura, mismas unidades que ball.z),
+ *   diveDir: {x,y} en la cancha | número (signo = eje y de la cancha) | 'up'/'down' | 'left'/'right' (del arquero)
  */
 export class Renderer3D {
   constructor(containerElement, fieldWidth, fieldHeight, options = {}) {
@@ -350,6 +354,34 @@ export class Renderer3D {
     return u;
   }
 
+  _isGK(d) {
+    return d.isGK === true || Number(d.number) === 1;
+  }
+
+  // Elige para cada arquero el color más alejado de ambos equipos (y del otro arquero)
+  _gkColor(red) {
+    if (!this.gkColors) {
+      const rgb = (c) => { const h = new THREE.Color(c).getHex(); return [h >> 16, (h >> 8) & 255, h & 255]; };
+      const dist = (a, b) => {
+        const m = (a[0] + b[0]) / 2, [r, g, bl] = a.map((v, i) => v - b[i]);
+        return Math.sqrt((2 + m / 256) * r * r + 4 * g * g + (2 + (255 - m) / 256) * bl * bl);
+      };
+      const used = [true, false].flatMap((side) => {
+        const u = this._kit(side);
+        return [u.c1, u.n > 1 && u.c2, u.n > 2 && (u.c3 || '#ffffff'), u.shorts].filter(Boolean).map(rgb);
+      });
+      const options = ['#ff7a00', '#ffe600', '#f0269b', '#7b2cbf', '#00d5e8', '#212529', '#8d99ae'];
+      const pick = () => {
+        const score = (c) => Math.min(...used.map((o) => dist(rgb(c), o)));
+        const best = options.reduce((a, b) => (score(b) > score(a) ? b : a));
+        used.push(rgb(best));
+        return best;
+      };
+      this.gkColors = { red: pick(), blue: pick() };
+    }
+    return this.gkColors[red ? 'red' : 'blue'];
+  }
+
   // Dibuja el diseño en un paño de 128x128 (mismos códigos de estilo que el juego 2D)
   _pattern(g, u) {
     const d = 128, k = d / 5, t = d / 3, st = u.st, c3 = u.c3 || '#ffffff';
@@ -384,10 +416,10 @@ export class Renderer3D {
     }
   }
 
-  _shirt(red, number) {
-    const key = `${red}-${number}`;
+  _shirt(red, number, solid) {
+    const key = `${red}-${number}-${solid || ''}`;
     if (!this.textures.has(key)) {
-      const u = this._kit(red);
+      const u = solid ? { n: 1, c1: solid } : this._kit(red);
       const map = this._canvasTexture(256, 128, (g) => {
         for (const x of [-64, 64, 192]) { // frente (en la costura) y espalda
           g.save();
@@ -414,13 +446,13 @@ export class Renderer3D {
     return this.textures.get(key);
   }
 
-  _label(name, red) {
+  _label(name, color) {
     const map = this._canvasTexture(256, 64, (g) => {
       g.font = 'bold 34px Arial, sans-serif';
       const w = Math.min(250, g.measureText(name).width + 30);
       g.fillStyle = 'rgba(10,14,28,0.82)';
       g.fillRect((256 - w) / 2, 8, w, 48);
-      g.fillStyle = this._kit(red).c1;
+      g.fillStyle = color;
       g.fillRect((256 - w) / 2, 50, w, 6);
       g.fillStyle = '#fff';
       g.textAlign = 'center';
@@ -446,35 +478,51 @@ export class Renderer3D {
     const n = Math.abs(Number(data.number) || 0);
     const skin = this._toon(skins[n % 4]);
     const kit = this._kit(red);
-    const shorts = this._toon(kit.shorts);
+    const gk = this._isGK(data);
+    const solid = gk ? this._gkColor(red) : null;
+    const shorts = this._toon(solid || kit.shorts);
+    // Guantes blancos; flúor si la camiseta del arquero es oscura
+    const gloveMat = gk ? this._toon(['#212529', '#7b2cbf'].includes(solid) ? '#ccff00' : '#ffffff') : null;
 
-    const torso = this._mesh(body, this.geo.torso, this._shirt(red, data.number), 1, 1, 1, 0, 1.3, 0, 1.1);
-    this._mesh(body, this.geo.sphere, skin, 0.78, 0.74, 0.74, 0, 2.45, 0, 1.09);
-    this._mesh(body, this.geo.hair, this._toon(hairs[(n * 3) % 4]), 0.83, 0.8, 0.8, 0, 2.48, -0.03).rotation.x = -0.3;
-    for (const x of [-0.26, 0.26]) this._mesh(body, this.geo.sphere, this._toon(0x111111), 0.09, 0.13, 0.06, x, 2.42, 0.72);
+    // Tren superior con pivote en la cadera, para poder inclinarlo entero
+    const upper = new THREE.Group(), chest = new THREE.Group();
+    upper.position.y = 0.9;
+    chest.position.y = -0.9;
+    upper.add(chest);
+    body.add(upper);
 
-    const legs = [], arms = [];
+    const torso = this._mesh(chest, this.geo.torso, this._shirt(red, data.number, solid), 1, 1, 1, 0, 1.3, 0, 1.1);
+    this._mesh(chest, this.geo.sphere, skin, 0.78, 0.74, 0.74, 0, 2.45, 0, 1.09);
+    this._mesh(chest, this.geo.hair, this._toon(hairs[(n * 3) % 4]), 0.83, 0.8, 0.8, 0, 2.48, -0.03).rotation.x = -0.3;
+    for (const x of [-0.26, 0.26]) this._mesh(chest, this.geo.sphere, this._toon(0x111111), 0.09, 0.13, 0.06, x, 2.42, 0.72);
+
+    const legs = [], knees = [], arms = [], gloves = [];
     for (const side of [-1, 1]) {
       const leg = new THREE.Group();
       leg.position.set(side * 0.27, 0.9, 0);
       body.add(leg);
       this._mesh(leg, this.geo.limb, shorts, 1.25, 0.35, 1.25, 0, -0.12, 0);
-      this._mesh(leg, this.geo.limb, skin, 0.9, 0.5, 0.9, 0, -0.5, 0);
-      this._mesh(leg, this.geo.box, this._toon(0x222222), 0.34, 0.24, 0.55, 0, -0.76, 0.12, 1.18);
+      const knee = new THREE.Group();
+      knee.position.y = -0.29;
+      leg.add(knee);
+      this._mesh(knee, this.geo.limb, gk ? shorts : skin, gk ? 1 : 0.9, 0.5, gk ? 1 : 0.9, 0, -0.21, 0); // medias
+      this._mesh(knee, this.geo.box, this._toon(0x222222), 0.34, 0.24, 0.55, 0, -0.47, 0.12, 1.18);
       legs.push(leg);
+      knees.push(knee);
 
       const arm = new THREE.Group();
       arm.position.set(side * 0.62, 1.7, 0);
       arm.rotation.z = side * 0.35;
-      body.add(arm);
-      this._mesh(arm, this.geo.limb, this._toon(kit.c1), 1, 0.35, 1, 0, -0.15, 0);
-      this._mesh(arm, this.geo.sphere, skin, 0.18, 0.2, 0.18, 0, -0.48, 0, 1.2);
+      chest.add(arm);
+      this._mesh(arm, this.geo.limb, this._toon(solid || kit.c1), 1, 0.35, 1, 0, -0.15, 0);
+      if (gk) gloves.push(this._mesh(arm, this.geo.box, gloveMat, 0.46, 0.44, 0.32, 0, -0.52, 0, 1.16));
+      else this._mesh(arm, this.geo.sphere, skin, 0.18, 0.2, 0.18, 0, -0.48, 0, 1.2);
       arms.push(arm);
     }
 
-    const label = this._label(String(data.name ?? ''), red);
+    const label = this._label(String(data.name ?? ''), solid || kit.c1);
     this.scene.add(root, label);
-    const p = { root, body, torso, legs, arms, label, red, name: data.name, team: data.team, number: data.number,
+    const p = { root, body, upper, torso, legs, knees, arms, gloves, gk, guard: 0, dive: 0, diveZ: 0, diving: false, label, red, name: data.name, team: data.team, number: data.number,
       phase: 0, slide: 0, head: 0, kick: 1, wasKicking: false, angle: red ? Math.PI / 2 : -Math.PI / 2 };
     this._sizeLabel(p);
     return p;
@@ -511,10 +559,19 @@ export class Renderer3D {
     p.slide += ((sliding ? 1 : 0) - p.slide) * Math.min(1, dt * (sliding ? 16 : 7));
     if (p.slide < 0.001) p.slide = 0;
 
+    const diving = p.gk && !!d.isDiving;
+    if (diving && !p.diving) this._startDive(p, d, ball);
+    p.diving = diving;
+    if (diving) p.diveZ = Math.max(0, d.diveZ || 0);
+
+    const sprinting = d.isSprinting || speed > (d.maxSpeed ? d.maxSpeed * this.velocityScale * 0.85 : r * 7);
+    const guarding = p.gk && !!d.inBox && !sprinting && !sliding && !diving;
+
     let target = p.angle;
     if (sliding && speed > 1) target = Math.atan2(d.vx, d.vy);
     else if (sliding) target = p.angle;
     else if (p.kick < 1 && ball) target = Math.atan2(ball.x - d.x, ball.y - d.y);
+    else if (guarding && ball) target = Math.atan2(ball.x - d.x, ball.y - d.y);
     else if (moving) target = Math.atan2(d.vx, d.vy);
     const diff = Math.atan2(Math.sin(target - p.angle), Math.cos(target - p.angle));
     p.angle += diff * Math.min(1, dt * 14);
@@ -565,6 +622,68 @@ export class Renderer3D {
       p.legs[1].rotation.x = mix(p.legs[1].rotation.x, 0.9, j);
       p.label.position.y += r * 1.1 * j;
     }
+
+    if (p.gk) this._animateKeeper(p, r, guarding && p.kick >= 1, dt);
+  }
+
+  // Fija hacia dónde mira y de qué lado cae, al comenzar la estirada
+  _startDive(p, d, ball) {
+    const toBall = ball ? Math.atan2(ball.x - d.x, ball.y - d.y) : p.angle;
+    let v = d.diveDir;
+    if (v === 'left' || v === 'right') {
+      p.angle = toBall;
+      p.diveSide = v === 'left' ? 1 : -1;
+      return;
+    }
+    if (v === 'up' || v === 'down') v = v === 'up' ? -1 : 1;
+    let x = 0, y = Math.sign(Number(v)) || 0;
+    if (v && typeof v === 'object') { x = v.x || 0; y = v.y || 0; }
+    if (!x && !y) { x = d.vx; y = d.vy; }
+    if (!x && !y) y = 1;
+    // De costado: mira en perpendicular a la estirada, hacia el lado de la pelota
+    let yaw = Math.atan2(x, y) + Math.PI / 2;
+    if (Math.cos(yaw - toBall) < 0) yaw += Math.PI;
+    p.angle = yaw;
+    p.diveSide = Math.sign(x * Math.cos(yaw) - y * Math.sin(yaw)) || 1;
+  }
+
+  _animateKeeper(p, r, guarding, dt) {
+    const mix = THREE.MathUtils.lerp;
+    p.guard += ((guarding ? 1 : 0) - p.guard) * Math.min(1, dt * 10);
+    p.dive += ((p.diving ? 1 : 0) - p.dive) * Math.min(1, dt * (p.diving ? 14 : 6));
+    if (p.dive < 0.005) p.dive = 0;
+    const g = p.guard * (1 - p.dive), k = p.dive;
+
+    // Guardia: torso inclinado, rodillas flexionadas, brazos abiertos
+    p.upper.rotation.x = 0.3 * g;
+    p.body.position.y -= 0.12 * g;
+    p.legs.forEach((leg, i) => {
+      const side = i ? 1 : -1;
+      leg.rotation.x = mix(mix(leg.rotation.x, leg.rotation.x * 0.5 - 0.6, g), i ? 0.25 : -0.35, k);
+      leg.rotation.z = side * mix(0.2 * g, 0.12, k);
+      p.knees[i].rotation.x = mix(1.1 * g, i ? 0.3 : 0.9, k);
+    });
+    p.arms.forEach((arm, i) => {
+      const side = i ? 1 : -1;
+      arm.rotation.z = mix(mix(arm.rotation.z, side * 1.1, g), side * 0.12, k);
+      arm.rotation.x = mix(mix(arm.rotation.x, -0.7, g), -2.3, k);
+      arm.scale.y = 1 + 0.7 * k; // brazos estirados
+      p.gloves[i].scale.y = 0.44 / arm.scale.y; // el guante no se deforma
+    });
+
+    if (!k) return;
+    // Estirada: cuerpo horizontal y centrado sobre (x, y), elevado según diveZ
+    const roll = 1.45 * k, shift = -p.diveSide * 1.4 * Math.sin(roll);
+    const lift = p.diveZ * k / r;
+    p.body.rotation.x *= 1 - k;
+    p.body.rotation.z = -p.diveSide * roll;
+    p.torso.rotation.x *= 1 - k;
+    p.body.position.set(
+      Math.cos(p.angle) * shift,
+      mix(p.body.position.y, 0.7 * (1 - Math.cos(roll)) + lift, k),
+      -Math.sin(p.angle) * shift
+    );
+    p.label.position.y = r * (3.5 - 1.2 * k) + p.diveZ * k;
   }
 
   _applyTheme(teams = this.teams, stadium = this.stadium) {
@@ -573,6 +692,7 @@ export class Renderer3D {
     this.themeKey = key;
     this.teams = teams;
     this.stadium = stadium;
+    this.gkColors = null;
     for (const id of [...this.players.keys()]) this._removePlayer(id);
     for (const m of this.textures.values()) { m.map.dispose(); m.dispose(); }
     this.textures.clear();
@@ -645,7 +765,7 @@ export class Renderer3D {
     for (const d of players) {
       seen.add(d.id);
       let p = this.players.get(d.id);
-      if (p && (p.name !== d.name || p.team !== d.team || p.number !== d.number)) {
+      if (p && (p.name !== d.name || p.team !== d.team || p.number !== d.number || p.gk !== this._isGK(d))) {
         this._removePlayer(d.id);
         p = null;
       }
