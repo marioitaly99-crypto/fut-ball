@@ -1658,6 +1658,68 @@ function gkSave(L,px,py,pz){const b=G.ball;if(G.sp||b.owner!=null)return;
         b.x=x+out*4;b.y=y;b.z=z;b.vx=out*Math.max(4,vx*.4);b.vy=side*Math.max(3.5,Math.abs(b.vy)*.4+3);b.vz=z>p.r?2:0}
       thump();return}})}
 
+/* ===== 🧤 Pelota en las manos y saque del arquero ===== */
+const GK_Z=1.1,GK_HOLD=4,GK_CATCH_V=16,GK_VZ=6.5;
+const gkHolds=p=>!!G.ball.heldByGK&&G.ball.owner===p.id;
+/* Cuánto avanza (vuelo + piques + rodada) un balón con velocidad horizontal 1; la distancia es proporcional a la velocidad */
+function gkDistUnit(vz){const bdf=G.activePowerEvent==='ice'?.9965:BD;let z=GK_Z,v=1,x=0;
+  for(let t=0;t<900&&v>.002;t++){if(z>0||vz>0){vz-=GRAV;z+=vz;if(z<=0){z=0;if(vz<-1.6){vz*=-BOUNCE;v*=.9}else vz=0}}x+=v;v*=z>1?.99:bdf}
+  return x}
+/* Recorta un pelotazo para que se detenga como máximo en G.w/2 */
+function gkCapHalf(){const b=G.ball,dir=Math.sign(G.w/2-b.x);if(b.vx*dir<=0)return;
+  const max=Math.abs(G.w/2-b.x)/gkDistUnit(b.vz),v=Math.abs(b.vx);if(v>max){b.vx*=max/v;b.vy*=max/v}b.curve=0}
+function gkGrab(p){const b=G.ball;b.owner=p.id;b.heldByGK=true;b.vx=b.vy=b.vz=0;b.curve=0;b.z=GK_Z;G.fkS=false;G.lastT=p.team;G.lastP=p;
+  p.hold=0;p.press=0;p.armed=!p.kick;p.chg=0;p.da=p.team==='red'?0:Math.PI;thump(.6)}
+/* Agarre: cualquier contacto en el área propia, salvo pase atrás con el pie o remate demasiado fuerte */
+function gkCatch(L,px,py,pz){const b=G.ball;L.forEach(p=>{if(p.hcd>0)p.hcd-=DT});
+  if(G.sp||G.pen||b.heldByGK||G.activePowerEvent==='giant')return;
+  for(const p of L){const own=gkOwnX(p),dir=own?1:-1;
+    if(!p.isGK||p.fz>0||p.hcd>0||!gkInBox(p))continue;
+    if(b.owner!=null&&b.owner!==p.id)continue;
+    if(b.foot!=null&&b.foot!==p.id&&G.lastP&&G.lastP.id===b.foot&&G.lastP.team===p.team)continue; /* pase atrás */
+    if(b.owner==null&&Math.hypot(b.vx,b.vy)>GK_CATCH_V)continue;
+    for(let i=0;i<=8;i++){const x=px+(b.x-px)*i/8,y=py+(b.y-py)*i/8,z=pz+((b.z||0)-pz)*i/8;
+      if((x-own)*dir<=0&&Math.abs(x-own)<areaD()&&Math.abs(y-G.h/2)<areaH()/2&&handsReach(p,x,y,z)){gkGrab(p);return}}}}
+/* Cada frame con la pelota en las manos: la sigue y aleja a los rivales */
+function gkHoldStep(L){const b=G.ball;if(!b.heldByGK)return false;
+  const p=L.find(q=>q.id===b.owner);
+  if(!p||p.fz>0||!p.isGK||G.sp||G.pen){b.heldByGK=false;b.owner=null;return false}
+  L.forEach(q=>{if(q.team===p.team)return;const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,m=p.r+q.r+16;
+    if(d<m){q.x=p.x+dx/d*m;q.y=p.y+dy/d*m;q.vx*=.5;q.vy*=.5;fence(q)}});
+  b.x=clamp(p.x+Math.cos(p.da)*p.r*.9,b.r,G.w-b.r);b.y=p.y+Math.sin(p.da)*p.r*.9;b.z=GK_Z;b.vx=b.vy=b.vz=0;
+  G.lastT=p.team;G.lastP=p;return true}
+function gkMate(p,filter,score){let best=null,bs=-1e9;
+  act().forEach(q=>{if(q===p||q.team!==p.team||q.fz>0||!filter(q))return;
+    const free=act().reduce((m,r)=>r.team===p.team?m:Math.min(m,Math.hypot(r.x-q.x,r.y-q.y)),999),s=score(q,free);
+    if(s>bs){bs=s;best=q}});return best}
+function gkRelease(p,long){const b=G.ball,up=p.team==='red'?1:-1,aim=!p.bot&&Math.hypot(p.ax,p.ay)>.3,al=Math.hypot(p.ax,p.ay)||1;
+  const align=q=>aim?((q.x-p.x)*p.ax+(q.y-p.y)*p.ay)/al/(Math.hypot(q.x-p.x,q.y-p.y)||1):0;
+  let q,tx,ty;
+  if(long){q=aim?null:gkMate(p,m=>(m.x-p.x)*up>G.w*.2&&(m.x-G.w/2)*up<G.w*.05,(m,free)=>Math.min(free,200)+(m.x-p.x)*up*.2);
+    tx=q?q.x:G.w/2;ty=q?q.y:aim?p.y+p.ay/al*G.h*.45:G.h/2+(p.y<G.h/2?-1:1)*G.h*.3}
+  else{q=gkMate(p,m=>Math.hypot(m.x-p.x,m.y-p.y)<G.w*.35,(m,free)=>Math.min(free,160)-Math.hypot(m.x-p.x,m.y-p.y)*.3+align(m)*250);
+    tx=q?q.x:p.x+(aim?p.ax/al:up)*150;ty=q?q.y:p.y+(aim?p.ay/al:0)*150}
+  if(long&&(tx-p.x)*up<G.w*.1)tx=p.x+up*G.w*.1; /* la volea siempre sale hacia adelante */
+  const dx=tx-b.x,dy=ty-b.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
+  b.heldByGK=false;b.owner=null;b.foot=p.id;
+  b.x=clamp(p.x+ux*(p.r+b.r+1),b.r,G.w-b.r);b.y=p.y+uy*(p.r+b.r+1);
+  if(long){const half=Math.max(0,(G.w/2-b.x)*up),reach=Math.min(half,Math.max(Math.abs(dx),G.w*.15));
+    b.z=GK_Z;b.vz=GK_VZ;const vx=reach/gkDistUnit(GK_VZ),k=Math.min(vx/(Math.abs(ux)||1),BMAX);b.vx=ux*k;b.vy=uy*k;powerThump()}
+  else{const v=clamp(d/36,4,9);b.z=b.vz=0;b.vx=ux*v;b.vy=uy*v;thump()}
+  p.cd=KCD;p.dcd=.6;p.hcd=1.2;p.dvUsed=true;p.khK=true;p.chg=0;p.flash=FL;G.lastT=p.team;G.lastP=p}
+/* Controles con la pelota en las manos. true = este jugador no patea de la forma normal */
+function gkHands(p){if(!gkHolds(p))return false;
+  p.hold+=DT;const own=gkOwnX(p),dir=own?-1:1,up=dir>0?0:Math.PI;
+  p.x=own+dir*clamp((p.x-own)*dir,p.r+4,areaD()-p.r);p.y=clamp(p.y,G.h/2-areaH()/2+p.r,G.h/2+areaH()/2-p.r);
+  p.da=!p.bot&&Math.hypot(p.ax,p.ay)>.3?Math.atan2(p.ay,p.ax):up;
+  const free=()=>gkMate(p,q=>Math.hypot(q.x-p.x,q.y-p.y)<G.w*.3,(q,f)=>f);
+  const auto=()=>{const q=free();gkRelease(p,!q||act().some(r=>r.team!==p.team&&Math.hypot(r.x-q.x,r.y-q.y)<90))};
+  if(p.hold>=GK_HOLD||(p.bot&&p.hold>=1.3))auto();
+  else if(!p.bot){
+    if(!p.armed){if(!p.kick)p.armed=true}
+    else if(p.kick)p.press+=DT;
+    else if(p.press>0)gkRelease(p,p.press>=.25)} /* toque = con la mano · mantener y soltar = volea larga */
+  return true}
 function slideTick(p){const b=G.ball;p.slCd=Math.max(0,(p.slCd||0)-DT);
  if(!p.sl&&RL()&&(hasBallClose(p)||p.chg>0)){p.kh=0;if(!p.kick)p.khK=false;return} /* Realista: con la pelota dominada / cargando, mantener patear NO barre ni acumula kh */
  if(!RL()&&!p.sl){p.kh=0;return}
@@ -1668,7 +1730,7 @@ function slideTick(p){const b=G.ball;p.slCd=Math.max(0,(p.slCd||0)-DT);
   p.sl={t:0,dx:dx/l,dy:dy/l,hit:false,bad:false,rec:false};p.khK=true}
  const s=p.sl;s.t+=DT;
  if(s.t<SL1){p.vx=s.dx*SLV*1.85*injSpd(p);p.vy=s.dy*SLV*1.85*injSpd(p);p.ax=p.ay=0;
-  if(!s.hit&&!s.bad){if(b.z<p.r*1.5&&Math.hypot(b.x-p.x,b.y-p.y)<p.r+b.r+10){s.hit=true;loseBall();b.vz=0;b.vx=b.vx*.2+s.dx*KS*1.2;b.vy=b.vy*.2+s.dy*KS*1.2;G.lastT=p.team;G.lastP=p;p.cd=KCD;thump()} /* toca el balón primero: roba / despeja limpio hacia adelante */
+  if(!s.hit&&!s.bad){if(!b.heldByGK&&b.z<p.r*1.5&&Math.hypot(b.x-p.x,b.y-p.y)<p.r+b.r+10){s.hit=true;loseBall();b.vz=0;b.vx=b.vx*.2+s.dx*KS*1.2;b.vy=b.vy*.2+s.dy*KS*1.2;G.lastT=p.team;G.lastP=p;p.cd=KCD;thump()} /* toca el balón primero: roba / despeja limpio hacia adelante */
    else{const q=act().find(q=>q!==p&&q.team!==p.team&&Math.hypot(q.x-p.x,q.y-p.y)<p.r+q.r+3);if(q){s.bad=true;refFoul(p,q,s)}}}} /* chocó primero con un rival, sin tocar el balón: el árbitro interviene */
  else if(s.t<SL1+SL2){if(!s.rec){s.rec=true;p.slCd=15;notifySl(p,15,false)} /* terminó de deslizarse: arranca la recarga de 15 s */
   const v=Math.hypot(p.vx,p.vy),mx=SLV*.45;if(v>mx){p.vx*=mx/v;p.vy*=mx/v}}
@@ -2081,7 +2143,7 @@ function loseBall(kx=0,ky=0){const b=G.ball,o=G.players.find(p=>p.id===b.owner);
 /* ===== Conducción pegada al pie ===== */
 const DRIB_HARD=4,DRIB_POKE=()=>!RL(); /* DRIB_POKE: fuera de Realista no hay barrida, así que la patada rival sigue robando */
 /* true = p no puede patear la pelota que domina otro */
-function dribLocked(p){const b=G.ball;if(b.owner==null||b.owner===p.id)return false;const o=G.players.find(q=>q.id===b.owner);
+function dribLocked(p){const b=G.ball;if(b.heldByGK)return true;if(b.owner==null||b.owner===p.id)return false;const o=G.players.find(q=>q.id===b.owner);
   return !!o&&(o.team===p.team||!DRIB_POKE()||(o.isGK&&gkInBox(o)))}
 function dribbleStep(L){
   const b=G.ball;L.forEach(p=>{if(p.dcd>0)p.dcd-=DT});
@@ -2129,7 +2191,8 @@ function kickLift(p,c){
   else if(p.bot&&p.loft>0)vz=p.loft;
   else if(c!=null){if(c>.4)vz=1.5+(c-.4)/.6*5.5;if(c>CH_R)vz+=(c-CH_R)/(1-CH_R)*2.8} /* pasado de potencia: se puede ir por arriba */
   else if(G.activePowerEvent==='fire')vz=3.5;
-  b.vz=vz;
+  b.vz=vz;b.foot=p.id;
+  if(S&&S.type==='arco'&&p.team===S.team)gkCapHalf();
 }
 
 function ballAir(){
@@ -2297,18 +2360,18 @@ function step(){gkAssign();if(G.over){if((G.endT-=DT)<=0){restart();showEv('¡NU
   /* el ejecutante se mueve libre en SPF px alrededor del balón (spFree/contain); el resto, dentro de la cancha */
   {const nx=p.x+p.vx;p.x=spFree(p)?nx:clamp(nx,Math.min(-GD+p.r,p.x),Math.max(w+GD-p.r,p.x))}p.y=moveY(p,p.y+p.vy);fence(p);p.cd=Math.max(0,p.cd-DT);p.flash=Math.max(0,p.flash-DT);
   if(p.kick&&!p.kd)p.flash=FL; /* destello 150 ms al presionar patear, toque o no la pelota */
-  const was=p.kd;p.kd=p.kick;if(fkStep(p,was))return;const chg=!p.bot&&!p.dv&&RL()&&chargeTick(p);if(!chg&&p.kick&&p.cd<=0&&!p.sl&&!p.dv)tryKick(p)}); /* Realista: la carga retiene el disparo hasta soltar */
+  const was=p.kd;p.kd=p.kick;if(gkHands(p)||fkStep(p,was))return;const chg=!p.bot&&!p.dv&&RL()&&chargeTick(p);if(!chg&&p.kick&&p.cd<=0&&!p.sl&&!p.dv)tryKick(p)}); /* Realista: la carga retiene el disparo hasta soltar */
  const L=act();magnetPull(L);
  for(let pass=0;pass<3;pass++){let hit=false; /* máx. 3 pasadas de resolución jugador↔jugador por frame */
   for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const a=L[i],c=L[j],dx=c.x-a.x,dy=c.y-a.y,m=a.r+c.r;let dist=Math.hypot(dx,dy);if(dist>=m)continue;hit=true;
    let nx,ny;if(dist<.001){const g=((i*7+j*13)%628)/100;nx=Math.cos(g);ny=Math.sin(g)}else{nx=dx/dist;ny=dy/dist}
-   dist=Math.max(dist,.001);const o=(m-dist)/2;a.x-=nx*o;a.y-=ny*o;c.x+=nx*o;c.y+=ny*o}
+   dist=Math.max(dist,.001);const o=(m-dist)/2,A=gkHolds(a),C=gkHolds(c),ka=A?0:C?2:1,kc=C?0:A?2:1;a.x-=nx*o*ka;a.y-=ny*o*ka;c.x+=nx*o*kc;c.y+=ny*o*kc}
   if(!hit)break}
  L.forEach(fence);if(G.sp&&G.sp.wall)G.sp.wall.forEach(([d,x,y])=>{if(d.team!=='spec'){d.x=x;d.y=y;d.vx=d.vy=0}}); /* barrera de bots: se mantiene hasta que se ejecuta el tiro */
  /* tras los choques entre jugadores se reaplican postes, red, paredes y barreras: nadie queda del otro lado */
  const prevZ=b.z||0;ballAir();headStep(L);const LB=L.filter(p=>!(b.z>playerH(p))&&!(p.dv&&p.dv.t<DV_FLY+.1)),prevX=b.x,prevY=b.y;
-  if(!dribbleStep(L)){const fr=b.z>1?.99:bdf;if(!sweepBall(LB)){b.x+=b.vx;b.y+=b.vy}b.vx*=fr;b.vy*=fr}if(Math.hypot(b.vx,b.vy)<.01)b.vx=b.vy=0;if(Math.hypot(b.vx,b.vy)<3)G.redShot=false;
-  gkSave(L,prevX,prevY,prevZ);
+  if(!gkHoldStep(L)&&!dribbleStep(L)){const fr=b.z>1?.99:bdf;if(!sweepBall(LB)){b.x+=b.vx;b.y+=b.vy}b.vx*=fr;b.vy*=fr}if(Math.hypot(b.vx,b.vy)<.01)b.vx=b.vy=0;if(Math.hypot(b.vx,b.vy)<3)G.redShot=false;
+  gkCatch(L,prevX,prevY,prevZ);gkSave(L,prevX,prevY,prevZ);
  for(let pass=0;pass<3;pass++){let hit=false; /* máx. 3 pasadas jugador↔balón por frame */
   LB.forEach(p=>{if(b.owner!=null||(G.sp&&p.team===G.sp.team))return; /* el equipo que saca (humano o bot) atraviesa la pelota parada: se acomoda libre y la libera solo al patear */
    const dx=b.x-p.x,dy=b.y-p.y,m=p.r+b.r;let dist=Math.hypot(dx,dy);
@@ -2322,7 +2385,7 @@ function step(){gkAssign();if(G.over){if((G.endT-=DT)<=0){restart();showEv('¡NU
  if(G.sp&&(!L.some(p=>p.team===G.sp.team)||Math.hypot(b.vx,b.vy)>.3)){G.sp=null;G.outImm=.15} /* se ejecutó la reanudación SOLO al patear (tryKick → velocidad > .3) o si no queda nadie del equipo; rozar la pelota ya no la pone en juego. 150 ms de inmunidad contra re-detección */
  if(G.sp){b.vx=b.vy=0;b.x=G.sp.x;b.y=G.sp.y} /* balón parado: quieto y en su sitio */
  if(G.ko&&(!L.some(p=>p.team===G.ko)||L.some(p=>p.team===G.ko&&Math.hypot(p.x-b.x,p.y-b.y)<p.r+b.r+1)||Math.hypot(b.vx,b.vy)>.3))G.ko=null; /* el saque se ejecutó: se quita la barrera */
-  goalFrame(prevX,prevY,prevZ);
+  if(!b.heldByGK)goalFrame(prevX,prevY,prevZ);
  antiJam();const r=b.r,mouth=b.y>G.gT&&b.y<G.gB,rl=RL()&&!G.pen; /* Modo Realista: la pelota no rebota en las líneas, sale del campo */
  if(!rl){if(b.y-r<0){b.y=r;b.vy*=-REST}if(b.y+r>h){b.y=h-r;b.vy*=-REST}}
  if(!mouth&&!rl){if(b.x-r<0){b.x=r;b.vx*=-REST}if(b.x+r>w){b.x=w-r;b.vx*=-REST}}

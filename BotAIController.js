@@ -132,6 +132,7 @@
       const info = dec.meta.info;
       dec = this.handleSuperpowers(bot, gs, dec);
       if (info.isGK && !sp) this._keepInArea(ctx, dec);
+      else if (!sp) this._holdLine(ctx, dec);
       const charge = this._kickCharge(ctx, cfg, dec, sp);
       if (dec.kick && dec.mateId != null && dec.to)
         this._flight.set(ctx.me.team, { id: dec.mateId, x: dec.to.x, y: dec.to.y, until: this._tick + (dec.loft ? 55 : 35) });
@@ -621,7 +622,52 @@
         const d = hyp(spot.x - m.x, spot.y - m.y), min = ctx.W * 0.07;
         if (d < min) { const v = norm(spot.x - m.x, spot.y - m.y); spot = { x: spot.x + v.x * (min - d), y: spot.y + v.y * (min - d) }; }
       }
+      if (!attacking) spot = this._defensiveLimit(ctx, me, spot, info);
       return this._goTo(me, spot.x, spot.y, ctx, { role: info.role });
+    }
+
+    /**
+     * Repliegue sin pelota: nunca más atrás del borde del área grande. Con el rival en ataque,
+     * los defensores además se meten en la recta pelota → arco para tapar el tiro.
+     */
+    _defensiveLimit(ctx, me, spot, info) {
+      const x = ctx.unDepth(Math.max(ctx.depth(spot.x), ctx.box.depth + me.r));
+      let y = spot.y;
+      const bd = ctx.depth(ctx.ball.x), sd = ctx.depth(x);
+      if (info.role === 'DEF' && bd > sd && bd < ctx.W * 0.5) {
+        const cy = ctx.ownGoal.cy;
+        const yShot = cy + (ctx.ball.y - cy) * (sd / bd);
+        const lane = this._plan(ctx).slots.get(me.id).lane;
+        y = yShot + lane * ctx.H * 0.35;
+      }
+      return { x, y };
+    }
+
+    /** ¿El rival tiene la pelota o está más cerca de ella que nosotros? */
+    _rivalAttacking(ctx) {
+      // En un forcejeo (rival pegado a la pelota) también cuenta como ataque rival
+      const range = ctx.ball.r + ctx.W * 0.025;
+      if (ctx.rivals.some((r) => hyp(r.x - ctx.ball.x, r.y - ctx.ball.y) <= r.r + range)) return true;
+      if (this._possessor(ctx)) return false;
+      return this._nearestDist(ctx.rivals, ctx.ball) < this._nearestDist([ctx.me].concat(ctx.mates), ctx.ball);
+    }
+
+    /**
+     * Red de seguridad para jugadores de campo: con el rival atacando no entran al área chica
+     * ni caminan junto a la línea de fondo (cubre presión, inercia y superpoderes).
+     */
+    _holdLine(ctx, dec) {
+      const me = ctx.me;
+      if (Math.abs(me.y - ctx.ownGoal.cy) > ctx.box.halfH) return;
+      const floor = ctx.box.smallDepth + me.r * 1.5;
+      const next = ctx.depth(me.x + me.vx * 8);                 // anticipa la inercia
+      if (Math.min(next, ctx.depth(me.x)) >= floor) return;
+      if (!this._rivalAttacking(ctx)) return;
+      if (ctx.depth(me.x) < floor) dec.ix = ctx.dir * 0.8;      // sale hacia adelante
+      else if (dec.ix * ctx.dir < 0) dec.ix = 0;                // se planta
+      dec.slide = false;
+      const m = hyp(dec.ix, dec.iy);
+      if (m > 1) { dec.ix /= m; dec.iy /= m; }
     }
 
     /** El bot de campo más cercano; solo cambia si otro está claramente mejor (evita titubeos). */
@@ -696,6 +742,13 @@
       const toGoal = norm(ctx.ownX - (carrier.x + carrier.vx * lead), ctx.ownGoal.cy - (carrier.y + carrier.vy * lead));
       const shift = ctx.W * 0.018;
       const ip = this._clampField(ctx, carrier.x + carrier.vx * lead + toGoal.x * shift, carrier.y + carrier.vy * lead + toGoal.y * shift);
+      // Límite de retroceso (línea de penal): espera de frente, sobre la recta atacante → arco
+      const stopD = ctx.W * 0.11, cd = ctx.depth(carrier.x);
+      if (ctx.depth(ip.x) < stopD && cd > stopD) {
+        const t = (cd - stopD) / cd;
+        ip.x = ctx.unDepth(stopD);
+        ip.y = carrier.y + (ctx.ownGoal.cy - carrier.y) * t;
+      }
 
       // normal/hard: portador en nuestra mitad o cargando Power Shot → cierre directo y a máxima velocidad
       const aggr = cfg !== DIFFICULTY.easy &&
@@ -797,12 +850,39 @@
     _gkStance(me, ctx) {
       const g = ctx.ownGoal, ball = ctx.ball;
       const lineD = me.r * 1.2 + ctx.W * 0.008;
-      const bd = Math.max(ctx.depth(ball.x), lineD + 1);
-      const k = clamp((lineD / bd) * 2.2, 0, 1);
+      // Sobre la línea; con la pelota cerca se adelanta, sin pasar del área chica
+      const near = clamp((ctx.W * 0.45 - ctx.depth(ball.x)) / (ctx.W * 0.25), 0, 1);
+      let d = lineD + Math.max(0, ctx.box.smallDepth * 0.85 - lineD) * near;
+      d = Math.max(lineD, Math.min(d, ctx.depth(ball.x) - (me.r + ball.r) * 2));
+      const bd = Math.max(ctx.depth(ball.x), d + 1);
+      const k = clamp((d / bd) * 2.2, 0, 1);
       const pad = Math.min(me.r * 0.6, g.h * 0.4);
       const y = clamp(g.cy + (ball.y - g.cy) * k, g.top + pad, g.bottom - pad);
-      const s = this._steer(me, ctx.unDepth(lineD), y, ctx, { arrive: true, dead: ctx.deadzone * 0.7 });
-      return mk(s.ix, s.iy, false, false, { target: { x: ctx.unDepth(lineD), y }, positional: true, tag: 'gk-hold' });
+      const s = this._steer(me, ctx.unDepth(d), y, ctx, { arrive: true, dead: ctx.deadzone * 0.7 });
+      return mk(s.ix, s.iy, false, false, { target: { x: ctx.unDepth(d), y }, positional: true, tag: 'gk-hold' });
+    }
+
+    /**
+     * Atacante en mano a mano (última opción): rival con la pelota dominada, dentro del área grande
+     * y sin ningún compañero entre él y los dos palos. Si no se cumple todo, devuelve null.
+     */
+    _gkThreat(me, ctx, rushing) {
+      const ball = ctx.ball, W = ctx.W, g = ctx.ownGoal, box = ctx.box;
+      const c = this._possessor(ctx);
+      if (!c || c.team === me.team) return null;
+      if (!(ctx.depth(c.x) < box.depth && Math.abs(c.y - g.cy) < box.halfH)) return null;
+      // Dominada: la pelota acompaña al atacante (si sale despedida es un tiro, no un mano a mano)
+      if (hyp(ball.vx - c.vx, ball.vy - c.vy) > W * (rushing ? 0.008 : 0.005)) return null;
+      const cd = Math.max(ctx.depth(c.x), 1);
+      const covered = ctx.mates.some((m) => {
+        if (m.frozen) return false;
+        const md = ctx.depth(m.x);
+        if (md >= cd || md < 0) return false;
+        const t = (cd - md) / cd;                        // cono atacante → palos
+        const margin = m.r + ctx.ball.r + ctx.H * 0.015;
+        return m.y >= c.y + (g.top - c.y) * t - margin && m.y <= c.y + (g.bottom - c.y) * t + margin;
+      });
+      return covered ? null : c;
     }
 
     _goalkeeper(me, ctx, cfg, mem, info) {
@@ -814,10 +894,15 @@
       const bs = hyp(ball.vx, ball.vy);
       const bd = ctx.depth(ball.x);
       const toward = -ball.vx * dir;                              // velocidad hacia nuestro arco
-      const lineD = me.r * 1.2 + W * 0.008;
       const inArea = (p) => ctx.depth(p.x) < box.depth && Math.abs(p.y - g.cy) < box.halfH;
 
-      // 1) Atajar: en CADA frame, mientras la pelota avance hacia el arco, proyecta la intersección con la línea de gol
+      // 1) Mano a mano (solo como último recurso). Se evalúa antes que el atajo porque
+      //    un atacante que conduce hacia el arco no es un tiro.
+      const carrier = this._gkThreat(me, ctx, mem.gkAdv != null);
+      if (carrier) return this._gkOneOnOne(me, ctx, cfg, mem, carrier);
+      mem.gkAdv = null;
+
+      // 2) Atajar: en CADA frame, mientras la pelota avance hacia el arco, proyecta la intersección con la línea de gol
       if (toward > W * 0.0008 && bd > 0) {
         const t = bd / toward;
         const yLine = reflect(ball.y + ball.vy * t, ctx.T + ball.r, ctx.B - ball.r);
@@ -830,26 +915,11 @@
         }
       }
 
-      // 2) Mano a mano
-      let carrier = null;
-      for (const r of ctx.rivals) {
-        if (hyp(r.x - ball.x, r.y - ball.y) <= r.r + ball.r + W * 0.04 && (inArea(r) || inArea(ball))) { carrier = r; break; }
-      }
-      if (carrier) {
-        const cd = ctx.depth(carrier.x);
-        const covered = ctx.mates.some((m) => {
-          const md = ctx.depth(m.x);
-          return md < cd + contact && segDist(m.x, m.y, carrier.x, carrier.y, ctx.ownX, g.cy).d < H * 0.07;
-        });
-        if (!covered) return this._gkOneOnOne(me, ctx, cfg, mem, carrier);
-      }
-
       // 3) Pelota suelta en el área o en nuestro poder → distribuir
       const nearestRival = this._nearestDist(ctx.rivals, ball);
       const loose = bs < W * 0.004 || dBall <= reach * 1.5;
       if (inArea(ball) && loose && dBall < nearestRival) return this._gkDistribute(me, ctx, cfg, mem);
       mem.gkHold = -1;
-      mem.gkAdv = null;
 
       // 4) Anticipar centros: pelota en banda cerca de nuestro fondo
       if ((Math.abs(ball.y - ctx.cy) > H * 0.30) && bd < W * 0.30) {
@@ -1015,10 +1085,41 @@
         if (exec === me) return this._spExecute(me, ctx, cfg, mem, sp);
         if (info.isGK) return this._gkStance(me, ctx);
         const supporters = info.fieldBots.filter((b) => b !== exec);
-        return this._spSupport(me, ctx, info, sp, supporters, mem);
+        return this._throwClear(ctx, sp, this._spSupport(me, ctx, info, sp, supporters, mem));
       }
       if (info.isGK) return this._gkStance(me, ctx);
-      return this._spDefend(me, ctx, info, sp);
+      return this._throwClear(ctx, sp, this._spDefend(me, ctx, info, sp));
+    }
+
+    /** Margen mínimo hacia adentro de la banda para todos los que no sacan. */
+    _throwMargin(ctx) { return Math.max(ctx.H * 0.07, (ctx.me.r + ctx.ball.r) * 2.5); }
+
+    /** Lateral: lleva un punto hacia adentro de la cancha y lejos del sacador. */
+    _throwSpot(ctx, p) {
+      const ball = ctx.ball, ln = this._spLineN(ctx, ball, 'throw_in');
+      const lineY = ln.ny > 0 ? ctx.T : ctx.B, margin = this._throwMargin(ctx);
+      const min = ctx.W * 0.11;
+      const q = { x: p.x, y: p.y };
+      if ((q.y - lineY) * ln.ny < margin) q.y = lineY + ln.ny * margin;
+      if (hyp(q.x - ball.x, q.y - ball.y) < min) {             // se aleja en x o hacia adentro, nunca hacia la banda
+        const dx = clamp(q.x - ball.x, -min, min);
+        q.y = ball.y + ln.ny * Math.max((q.y - ball.y) * ln.ny, Math.sqrt(min * min - dx * dx));
+      }
+      return this._clampField(ctx, q.x, q.y);
+    }
+
+    /** Lateral: si un no ejecutante está sobre la banda o encima del saque, primero sale de ahí. */
+    _throwClear(ctx, sp, dec) {
+      if (sp.type !== 'throw_in') return dec;
+      const me = ctx.me, ball = ctx.ball, ln = this._spLineN(ctx, ball, 'throw_in');
+      const lineY = ln.ny > 0 ? ctx.T : ctx.B;
+      const onLine = (me.y - lineY) * ln.ny < this._throwMargin(ctx) * 0.8;
+      const tooClose = hyp(me.x - ball.x, me.y - ball.y) < ctx.W * 0.10;
+      if (!onLine && !tooClose) return dec;
+      const side = me.x >= ball.x ? 1 : -1;
+      const v = norm(tooClose ? side * 0.7 : dec.ix * 0.5, ln.ny);
+      dec.ix = v.x; dec.iy = v.y; dec.kick = false; dec.slide = false;
+      return dec;
     }
 
     _leadPoint(m, ctx, cfg) {
@@ -1075,7 +1176,7 @@
         if (sp.type === 'free_kick' && dGoal < ctx.shootRange * 0.9) t = this._shotTarget(ball.x, ball.y, ctx, mem);
         if (!t && sp.type === 'goal_kick') { const p = this._gkPick(me, ctx, cfg); if (p) t = p.target; }
         if (!t) {
-          const ln = this._spLineN(ctx, ball);
+          const ln = this._spLineN(ctx, ball, sp.type);
           let pool;
           if (ln) pool = ctx.mates.filter((m) => this._spInOk(norm(m.x - ball.x, m.y - ball.y), ln, 0.3));   // solo hacia adentro de la cancha
           t = this._spMateTarget(me, ctx, cfg, mem, sp, pool && pool.length ? pool : undefined);
@@ -1097,7 +1198,8 @@
     }
 
     /** Si la pelota está pegada a una banda/línea de fondo (lateral, córner), devuelve la normal hacia el interior de la cancha. */
-    _spLineN(ctx, ball) {
+    _spLineN(ctx, ball, type) {
+      if (type === 'throw_in') return { nx: 0, ny: ball.y < ctx.cy ? 1 : -1 };   // lateral: siempre la banda más cercana
       const m = ctx.H * 0.02 + 8;
       const nx = ball.x - ctx.L < m ? 1 : ctx.R - ball.x < m ? -1 : 0;
       const ny = ball.y - ctx.T < m ? 1 : ctx.B - ball.y < m ? -1 : 0;
@@ -1112,9 +1214,9 @@
     }
 
     /** Fuerza que la dirección de saque tenga componente hacia adentro (nunca hacia el borde exterior ni rebotando en la pared). */
-    _spInDir(v, ln) {
+    _spInDir(v, ln, min) {
       if (!ln) return v;
-      const mn = ln.nx && ln.ny ? 0.4 : 0.5;
+      const mn = min != null ? min : (ln.nx && ln.ny ? 0.4 : 0.5);
       let x = v.x, y = v.y;
       if (ln.nx && x * ln.nx < mn) x = ln.nx * mn;
       if (ln.ny && y * ln.ny < mn) y = ln.ny * mn;
@@ -1147,7 +1249,8 @@
 
       let dv = norm(tg.x - ball.x, tg.y - ball.y);
       if (!force) dv = rot(dv, mem.spAim);                                   // error fijo durante todo el saque
-      dv = this._spInDir(dv, ln);                                           // siempre hacia adentro
+      // En el lateral la componente hacia adentro es mayor: así el cuerpo del sacador queda entero fuera de la banda
+      dv = this._spInDir(dv, ln, sp.type === 'throw_in' ? 0.75 : undefined);   // siempre hacia adentro
 
       // Punto de saque: detrás de la pelota respecto de la dirección de pase (queda fuera de la línea), sin clamp a la cancha
       const gs = contact + Math.min(W * 0.002, 3);
@@ -1155,11 +1258,16 @@
       let tx = spot.x, ty = spot.y;
       const rx = me.x - ball.x, ry = me.y - ball.y;
       const along = rx * dv.x + ry * dv.y;
-      if (along > -contact * 0.3 && segDist(ball.x, ball.y, me.x, me.y, spot.x, spot.y).d < contact * 1.3) {
-        // rodea la pelota para llegar al punto exterior sin pasar por encima
-        const px = -dv.y, py = dv.x, sg = rx * px + ry * py >= 0 ? 1 : -1;
-        tx = ball.x + px * sg * contact * 2.2 - dv.x * contact * 0.7;
-        ty = ball.y + py * sg * contact * 2.2 - dv.y * contact * 0.7;
+      const perp = -rx * dv.y + ry * dv.x;
+      if (along > -contact * 0.5) {
+        // del lado de la cancha: rodea la pelota con holgura, sin pasarle por encima
+        const px = -dv.y, py = dv.x, sg = perp >= 0 ? 1 : -1;
+        tx = ball.x + px * sg * contact * 2.2 - dv.x * contact * 0.9;
+        ty = ball.y + py * sg * contact * 2.2 - dv.y * contact * 0.9;
+      } else if (Math.abs(perp) > contact * 0.45) {
+        // ya está atrás pero desalineado: se acomoda antes de acercarse
+        tx = ball.x - dv.x * contact * 1.7;
+        ty = ball.y - dv.y * contact * 1.7;
       }
       const s = this._steer(me, tx, ty, ctx, { arrive: true, dead: 1.5 });
 
@@ -1187,7 +1295,7 @@
       const dBall = hyp(me.x - ball.x, me.y - ball.y);
       const elapsed = mem.age - mem.spStart;
 
-      const ln = this._spLineN(ctx, ball);                                  // lateral / córner: sacar desde fuera de la línea, hacia adentro
+      const ln = this._spLineN(ctx, ball, sp.type);                         // lateral / córner: sacar desde fuera de la línea, hacia adentro
       if (ln) return this._spExecuteOnLine(me, ctx, cfg, mem, sp, ln);
 
       if (elapsed > 180) {                                                  // anti-atasco
@@ -1260,7 +1368,8 @@
         return this._goTo(me, ctx.unDepth(W * 0.70), ctx.cy + (ball.y > ctx.cy ? -1 : 1) * H * 0.12, ctx, { tag: 'sp-edge' });
       }
       if (sp.type === 'throw_in' || sp.type === 'generic') {
-        const p = this._spRingSpot(me, ctx, mem, k);
+        let p = this._spRingSpot(me, ctx, mem, k);
+        if (sp.type === 'throw_in') p = this._throwSpot(ctx, p);
         return this._goTo(me, p.x, p.y, ctx, { tag: 'sp-open' });
       }
       if (sp.type === 'kickoff') {                               // se mantienen en su mitad
@@ -1317,10 +1426,12 @@
       }
       if (tgt) {
         const v = norm(ctx.ownX - tgt.x, g.cy - tgt.y);
-        const p = keepAway(tgt.x + v.x * W * 0.03, tgt.y + v.y * W * 0.03);
+        let p = keepAway(tgt.x + v.x * W * 0.03, tgt.y + v.y * W * 0.03);
+        if (sp.type === 'throw_in') p = this._throwSpot(ctx, p);
         return this._goTo(me, p.x, p.y, ctx, { tag: 'mark' });
       }
-      const p = keepAway(ctx.unDepth(W * 0.2), ctx.cy);
+      let p = keepAway(ctx.unDepth(W * 0.2), ctx.cy);
+      if (sp.type === 'throw_in') p = this._throwSpot(ctx, p);
       return this._goTo(me, p.x, p.y, ctx, { tag: 'sp-def' });
     }
 
